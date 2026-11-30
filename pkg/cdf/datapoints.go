@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"google.golang.org/protobuf/encoding/protowire"
+	"io"
 	"math"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 
 	pb "github.com/cognitedata/cognite-grafana-datasource/pkg/cdf/proto"
@@ -48,7 +51,82 @@ func (c *Client) Datapoints(ctx context.Context, auth, path string, body any) (D
 	return result, err
 }
 
-func (r *DatapointsResponse) decode(raw []byte, contentType string) error {
+// Aggregate defaults apply to all items unless overridden for that series.
+type aggregateItem struct {
+	ID         int64       `json:"id"`
+	ExternalID string      `json:"externalId"`
+	InstanceID *InstanceID `json:"instanceId"`
+	Aggregates []string    `json:"aggregates"`
+}
+type aggregateSelection struct {
+	Aggregates []string        `json:"aggregates"`
+	Items      []aggregateItem `json:"items"`
+}
+
+func (s aggregateSelection) forItem(index int, item *pb.DataPointListItem) []string {
+	matches := func(q aggregateItem) bool {
+		return (q.ID != 0 && q.ID == item.Id) || (q.ExternalID != "" && q.ExternalID == item.ExternalId) ||
+			(q.InstanceID != nil && item.InstanceId != nil && q.InstanceID.Space == item.InstanceId.Space && q.InstanceID.ExternalID == item.InstanceId.ExternalId)
+	}
+	if index < len(s.Items) && matches(s.Items[index]) {
+		if names := s.Items[index].Aggregates; names != nil {
+			return names
+		}
+		return s.Aggregates
+	}
+	// Unknown series can be omitted from a response.
+	for _, q := range s.Items {
+		if q.Aggregates != nil && matches(q) {
+			return q.Aggregates
+		}
+	}
+	return s.Aggregates
+}
+
+// Bound the expansion of compact repeated messages before protobuf allocates them.
+// A CDF raw datapoint page can contain 100,000 points. Nested state entries and
+// series envelopes have a separate budget so a full page fits.
+const maxDecodedPoints = 100000
+
+type wireBudget struct{ points, other int }
+
+func (b *wireBudget) check(raw []byte, desc protoreflect.MessageDescriptor) error {
+	for len(raw) > 0 {
+		n, typ, tagLen := protowire.ConsumeTag(raw)
+		if tagLen < 0 {
+			return errors.New("CDF returned an invalid protobuf datapoint response")
+		}
+		raw = raw[tagLen:]
+		field := desc.Fields().ByNumber(n)
+		if typ == protowire.BytesType && field != nil && field.Kind() == protoreflect.MessageKind {
+			child, size := protowire.ConsumeBytes(raw)
+			if size < 0 {
+				return errors.New("CDF returned an invalid protobuf datapoint response")
+			}
+			if field.Name() == "datapoints" {
+				b.points++
+			} else if field.IsList() {
+				b.other++
+			}
+			if b.points > maxDecodedPoints || b.other > maxDecodedPoints*2 {
+				return errors.New("CDF datapoint response exceeds the decoded point budget")
+			}
+			if err := b.check(child, field.Message()); err != nil {
+				return err
+			}
+			raw = raw[size:]
+		} else {
+			size := protowire.ConsumeFieldValue(n, typ, raw)
+			if size < 0 {
+				return errors.New("CDF returned an invalid protobuf datapoint response")
+			}
+			raw = raw[size:]
+		}
+	}
+	return nil
+}
+
+func (r *DatapointsResponse) decode(raw []byte, contentType string, selection aggregateSelection) error {
 	media, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return errors.New("CDF returned an invalid datapoint content type")
@@ -58,20 +136,26 @@ func (r *DatapointsResponse) decode(raw []byte, contentType string) error {
 		// Honor an explicitly declared JSON response without retrying the request.
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
-		if err := decoder.Decode(r); err != nil {
+		var result DatapointsResponse
+		if err := decoder.Decode(&result); err != nil || result.Items == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 			return errors.New("CDF returned an invalid JSON datapoint response")
 		}
+		*r = result
 		return nil
 	case "application/protobuf", "application/x-protobuf":
 	default:
 		return errors.New("CDF returned an unsupported datapoint content type")
 	}
 	var response pb.DataPointListResponse
-	if err := (proto.UnmarshalOptions{RecursionLimit: 64}).Unmarshal(raw, &response); err != nil {
+	var budget wireBudget
+	if err := budget.check(raw, response.ProtoReflect().Descriptor()); err != nil {
+		return err
+	}
+	if err := (proto.UnmarshalOptions{RecursionLimit: 64, DiscardUnknown: true}).Unmarshal(raw, &response); err != nil {
 		return errors.New("CDF returned an invalid protobuf datapoint response")
 	}
 	r.Items = make([]DatapointSeries, 0, len(response.Items))
-	for _, item := range response.Items {
+	for index, item := range response.Items {
 		series := DatapointSeries{ID: item.Id, ExternalID: item.ExternalId, IsString: item.IsString, IsStep: item.IsStep, Unit: item.Unit, UnitExternalID: item.UnitExternalId, NextCursor: item.NextCursor, Datapoints: []map[string]any{}}
 		if item.InstanceId != nil {
 			series.InstanceID = &InstanceID{Space: item.InstanceId.Space, ExternalID: item.InstanceId.ExternalId}
@@ -90,8 +174,9 @@ func (r *DatapointsResponse) decode(raw []byte, contentType string) error {
 			container := message.Get(variant).Message()
 			points := container.Get(container.Descriptor().Fields().ByName("datapoints")).List()
 			series.Datapoints = make([]map[string]any, points.Len())
+			fields := pointsFieldDescriptors(container.Descriptor().Fields().ByName("datapoints").Message(), selection.forItem(index, item))
 			for i := 0; i < points.Len(); i++ {
-				series.Datapoints[i] = datapointObject(points.Get(i).Message())
+				series.Datapoints[i] = datapointObject(points.Get(i).Message(), fields)
 			}
 		}
 		r.Items = append(r.Items, series)
@@ -99,14 +184,25 @@ func (r *DatapointsResponse) decode(raw []byte, contentType string) error {
 	return nil
 }
 
+func pointsFieldDescriptors(desc protoreflect.MessageDescriptor, names []string) []protoreflect.FieldDescriptor {
+	aggregate := desc.Name() == "AggregateDatapoint" || desc.Name() == "StateAggregateDatapoint" || desc.Name() == "StringAggregateDatapoint"
+	var selected []protoreflect.FieldDescriptor
+	for i := 0; i < desc.Fields().Len(); i++ {
+		field := desc.Fields().Get(i)
+		name := field.JSONName()
+		if !aggregate || name == "timestamp" || slices.Contains(names, name) || (name == "stateAggregates" && (slices.Contains(names, "stateCount") || slices.Contains(names, "stateTransitions") || slices.Contains(names, "stateDuration"))) {
+			selected = append(selected, field)
+		}
+	}
+	return selected
+}
+
 // Proto3 omits zero-valued scalar fields on the wire. Preserve those zeros,
 // including epoch timestamps and state code 0, but respect optional presence.
 // Convert directly to the existing frame model: no protobuf-to-JSON round trip.
-func datapointObject(message protoreflect.Message) map[string]any {
-	fields := message.Descriptor().Fields()
-	out := make(map[string]any, fields.Len())
-	for i := 0; i < fields.Len(); i++ {
-		field := fields.Get(i)
+func datapointObject(message protoreflect.Message, fields []protoreflect.FieldDescriptor) map[string]any {
+	out := make(map[string]any, len(fields))
+	for _, field := range fields {
 		if field.HasPresence() && !message.Has(field) {
 			continue
 		}
@@ -119,14 +215,14 @@ func datapointObject(message protoreflect.Message) map[string]any {
 			}
 			values := make([]any, list.Len())
 			for j := 0; j < list.Len(); j++ {
-				values[j] = datapointObject(list.Get(j).Message())
+				values[j] = datapointObject(list.Get(j).Message(), pointsFieldDescriptors(field.Message(), nil))
 			}
 			out[name] = values
 			continue
 		}
 		switch field.Kind() {
 		case protoreflect.MessageKind:
-			out[name] = datapointObject(value.Message())
+			out[name] = datapointObject(value.Message(), pointsFieldDescriptors(field.Message(), nil))
 		case protoreflect.Int64Kind:
 			out[name] = json.Number(strconv.FormatInt(value.Int(), 10))
 		case protoreflect.DoubleKind:

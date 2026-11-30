@@ -47,7 +47,7 @@ func TestDatapointWireFrameParity(t *testing.T) {
 						t.Error(err)
 					}
 				})
-				resp, err := ds.client.Datapoints(t.Context(), "Bearer test", "/timeseries/data/list", map[string]any{"items": []any{map[string]any{"id": 1}}})
+				resp, err := ds.client.Datapoints(t.Context(), "Bearer test", "/timeseries/data/list", map[string]any{"aggregates": []string{tc.aggregate}, "items": []any{map[string]any{"id": 1}}})
 				if err != nil || len(resp.Items) != 1 {
 					t.Fatalf("response: %+v %v", resp, err)
 				}

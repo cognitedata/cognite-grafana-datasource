@@ -208,11 +208,17 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 			return errors.New("Could not encode CDF request")
 		}
 	}
+	datapoints, wantsProtobuf := output.(*DatapointsResponse)
+	var selection aggregateSelection
+	if wantsProtobuf && len(payload) > 0 {
+		if err := json.Unmarshal(payload, &selection); err != nil {
+			return errors.New("Invalid datapoint request")
+		}
+	}
 	payload, compressed, err := compressRequest(payload)
 	if err != nil {
 		return errors.New("Could not compress CDF request")
 	}
-	datapoints, wantsProtobuf := output.(*DatapointsResponse)
 	refreshed := false
 	for attempt := 0; attempt < 4; attempt++ {
 		auth, err := c.authorization(ctx, forwarded)
@@ -267,7 +273,7 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 				return nil
 			}
 			if wantsProtobuf {
-				if err := datapoints.decode(data, res.Header.Get("Content-Type")); err != nil {
+				if err := datapoints.decode(data, res.Header.Get("Content-Type"), selection); err != nil {
 					return &Error{Status: http.StatusBadGateway, Message: err.Error()}
 				}
 				return nil

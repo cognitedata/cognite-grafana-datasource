@@ -41,7 +41,7 @@ func TestDatapointsProtobufVariants(t *testing.T) {
 			// An unknown future field must not break decoding.
 			wire = append(wire, 0xa0, 0x06, 0x01)
 			var result DatapointsResponse
-			if err := result.decode(wire, "application/protobuf; charset=binary"); err != nil {
+			if err := result.decode(wire, "application/protobuf; charset=binary", aggregateSelection{Aggregates: []string{"average", "maxDatapoint", "count", "stepInterpolation", "stateCount", "interpolation"}}); err != nil {
 				t.Fatal(err)
 			}
 			item := result.Items[0]
@@ -115,5 +115,60 @@ func TestDatapointTransportContentTypes(t *testing.T) {
 				t.Fatalf("status %d", downstream.Status)
 			}
 		})
+	}
+}
+
+func TestDatapointJSONEnvelope(t *testing.T) {
+	for _, body := range []string{`{"items":[]} garbage`, `{"items":[]} {}`, `null`, `{}`, `{"items":null}`, `{"items":{}}`} {
+		var result DatapointsResponse
+		if err := result.decode([]byte(body), "application/json", aggregateSelection{}); err == nil {
+			t.Errorf("accepted %s", body)
+		}
+	}
+	var result DatapointsResponse
+	if err := result.decode([]byte("{\"items\":[]} \n"), "application/json", aggregateSelection{}); err != nil || result.Items == nil {
+		t.Fatalf("valid empty envelope: %v", err)
+	}
+}
+
+func numericAggregateWire(t testing.TB, n int) []byte {
+	t.Helper()
+	points := make([]*pb.AggregateDatapoint, n)
+	for i := range points {
+		points[i] = &pb.AggregateDatapoint{Timestamp: int64(i)}
+	}
+	item := &pb.DataPointListItem{Id: 2, DatapointType: &pb.DataPointListItem_AggregateDatapoints{AggregateDatapoints: &pb.AggregateDatapoints{Datapoints: points}}}
+	wire, err := proto.Marshal(&pb.DataPointListResponse{Items: []*pb.DataPointListItem{item}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wire
+}
+
+func TestProjectedAggregateAndPointBudget(t *testing.T) {
+	selection := aggregateSelection{Aggregates: []string{"sum"}, Items: []aggregateItem{{ID: 1}, {ID: 2, Aggregates: []string{"average"}}}}
+	var result DatapointsResponse
+	if err := result.decode(numericAggregateWire(t, 1), "application/protobuf", selection); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"timestamp": json.Number("0"), "average": float64(0)}
+	if got := result.Items[0].Datapoints[0]; !reflect.DeepEqual(got, want) {
+		t.Errorf("decoded %+v, want %+v", got, want)
+	}
+	if err := result.decode(numericAggregateWire(t, maxDecodedPoints+1), "application/protobuf", selection); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("oversized page: %v", err)
+	}
+}
+
+func BenchmarkAggregatePageDecode(b *testing.B) {
+	wire := numericAggregateWire(b, 10000)
+	selection := aggregateSelection{Aggregates: []string{"average"}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		var response DatapointsResponse
+		if err := response.decode(wire, "application/protobuf", selection); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
