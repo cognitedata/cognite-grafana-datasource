@@ -1,8 +1,8 @@
 # CDF datapoint wire schema
 
-These two schema files are unmodified copies from Cognite's Apache-2.0-licensed [protobuf-files](https://github.com/cognitedata/protobuf-files) repository, directory `v1/timeseries`, at commit `fc6b85a6d443b992143142ae4243579c005db15c`. LICENSE is retained alongside the schemas. Only response definitions are included; this datasource does not ingest datapoints.
+The Go bindings in this directory come from Cognite's [upstream time-series schemas on master](https://github.com/cognitedata/protobuf-files/tree/master/v1/timeseries). The [upstream revision](upstream-revision.txt) records the exact commit used to generate the checked-in bindings. The upstream [Apache-2.0 license](LICENSE) accompanies them.
 
-Generated Go files are committed so ordinary builds need no protobuf compiler. Regenerate on macOS or Linux with Go, protoc **33.2** and `sh scripts/generate-protobuf.sh` from the repository root. The script installs protoc-gen-go **v1.36.12** into an isolated temporary directory. Go package mappings are compiler options, keeping upstream schemas unchanged. Update the schema revision, compiler/runtime pins, generated files and conversion tests together when upgrading.
+Normal builds use the committed Go files. To refresh them on macOS or Linux, install Git, Go, and protoc **33.2**, then run `sh scripts/generate-protobuf.sh` from the repository root. The [regeneration script](../../../scripts/generate-protobuf.sh) fetches the current upstream master into a temporary checkout, reads both schemas from that checkout, and generates bindings with protoc-gen-go **v1.36.12**. Review the upstream changes, license, and conversion tests when committing updated bindings and their revision.
 
 `/timeseries/data/list` and `/timeseries/data/latest` accept JSON request bodies with `Accept: application/protobuf` and return DataPointListResponse. `/timeseries/synthetic/query` returns JSON and has no compatible response message in this schema. All three support gzip response negotiation. The codec accepts an explicitly declared JSON response without a second network request; it never treats malformed protobuf as JSON.
 
