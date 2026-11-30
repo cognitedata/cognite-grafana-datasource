@@ -1,0 +1,119 @@
+package cdf
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	pb "github.com/cognitedata/cognite-grafana-datasource/pkg/cdf/proto"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestDatapointsProtobufVariants(t *testing.T) {
+	for _, tc := range []struct {
+		name, variant, point string
+		expected             map[string]any
+	}{
+		{"numeric zero", "numericDatapoints", `{"timestamp":0,"value":0}`, map[string]any{"timestamp": json.Number("0"), "value": float64(0)}},
+		{"numeric nonfinite", "numericDatapoints", `{"timestamp":1,"value":"NaN"}`, map[string]any{"value": nil}},
+		{"numeric null", "numericDatapoints", `{"timestamp":1,"nullValue":true}`, map[string]any{"value": nil}},
+		{"string empty", "stringDatapoints", `{"timestamp":1,"value":""}`, map[string]any{"value": ""}},
+		{"string null", "stringDatapoints", `{"timestamp":1,"nullValue":true}`, map[string]any{"value": nil}},
+		{"aggregate zero", "aggregateDatapoints", `{"timestamp":0,"average":0,"maxDatapoint":{"timestamp":0,"value":0}}`, map[string]any{"average": float64(0), "maxDatapoint": map[string]any{"timestamp": json.Number("0"), "value": float64(0)}}},
+		{"string aggregate optional empty", "stringAggregateDatapoints", `{"timestamp":1,"count":0,"stepInterpolation":""}`, map[string]any{"count": float64(0), "stepInterpolation": ""}},
+		{"state raw", "stateDatapoints", `{"timestamp":1,"numericValue":0,"stringValue":""}`, map[string]any{"numericValue": json.Number("0"), "stringValue": ""}},
+		{"state aggregate", "stateAggregateDatapoints", `{"timestamp":1,"interpolation":{"numericValue":0},"stateAggregates":[{"numericValue":0,"stateCount":0}]}`, map[string]any{"interpolation": map[string]any{"numericValue": json.Number("0")}, "stateAggregates": []any{map[string]any{"numericValue": json.Number("0"), "stateCount": json.Number("0")}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var message pb.DataPointListResponse
+			raw := []byte(`{"items":[{"id":"9007199254740991","instanceId":{"space":"s","externalId":"ts"},"unitExternalId":"pressure:bar","nextCursor":"next","` + tc.variant + `":{"datapoints":[` + tc.point + `]}}]}`)
+			if err := protojson.Unmarshal(raw, &message); err != nil {
+				t.Fatal(err)
+			}
+			wire, err := proto.Marshal(&message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// An unknown future field must not break decoding.
+			wire = append(wire, 0xa0, 0x06, 0x01)
+			var result DatapointsResponse
+			if err := result.decode(wire, "application/protobuf; charset=binary"); err != nil {
+				t.Fatal(err)
+			}
+			item := result.Items[0]
+			if item.ID != 9007199254740991 || item.InstanceID.ExternalID != "ts" || item.UnitExternalID != "pressure:bar" || item.NextCursor != "next" {
+				t.Fatal("metadata lost")
+			}
+			for key, want := range tc.expected {
+				if !reflect.DeepEqual(item.Datapoints[0][key], want) {
+					t.Errorf("%s got %#v want %#v", key, item.Datapoints[0][key], want)
+				}
+			}
+			if tc.variant == "stringAggregateDatapoints" {
+				if _, ok := item.Datapoints[0]["interpolation"]; ok {
+					t.Fatal("absent optional field became present")
+				}
+			}
+		})
+	}
+}
+
+func TestDatapointTransportContentTypes(t *testing.T) {
+	for _, path := range []string{"/timeseries/data/list", "/timeseries/data/latest"} {
+		for _, media := range []string{"application/protobuf", "application/json"} {
+			t.Run(path+media, func(t *testing.T) {
+				client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Accept") != "application/protobuf" || r.Header.Get("Accept-Encoding") != "gzip" {
+						t.Error("missing negotiation")
+					}
+					w.Header().Set("Content-Type", media)
+					w.Header().Set("Content-Encoding", "gzip")
+					raw := []byte(`{"items":[]}`)
+					if media == "application/protobuf" {
+						raw = nil
+					}
+					_, _ = w.Write(gzipBytes(t, raw))
+				}, false)
+				got, err := client.Datapoints(context.Background(), "Bearer test", path, map[string]any{"items": []any{}})
+				if err != nil || len(got.Items) != 0 {
+					t.Fatalf("empty response failed: %v", err)
+				}
+			})
+		}
+	}
+	for _, tc := range []struct {
+		status          int
+		media, encoding string
+		raw             []byte
+	}{
+		{200, "application/protobuf", "", []byte{0xff}},
+		{200, "application/protobuf", "gzip", []byte("broken")},
+		{200, "text/html", "", []byte("wrong proxy")},
+		{403, "application/json", "gzip", gzipBytes(t, []byte(`{"error":{"message":"denied Bearer secret-token"}}`))},
+	} {
+		t.Run(tc.media+tc.encoding+string(rune(tc.status)), func(t *testing.T) {
+			client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.media)
+				w.Header().Set("Content-Encoding", tc.encoding)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write(tc.raw)
+			}, false)
+			_, err := client.Datapoints(context.Background(), "Bearer secret-token", "/timeseries/data/list", nil)
+			var downstream *Error
+			if !errors.As(err, &downstream) || strings.Contains(err.Error(), "secret-token") {
+				t.Fatalf("unsafe/missing error: %v", err)
+			}
+			want := 502
+			if tc.status == 403 {
+				want = 403
+			}
+			if downstream.Status != want {
+				t.Fatalf("status %d", downstream.Status)
+			}
+		})
+	}
+}
