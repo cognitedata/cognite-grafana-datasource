@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -82,4 +83,21 @@ func TestDatapointFrameErrorsAndEmptyNotice(t *testing.T) {
 	frame.RefID = "A"
 	frame.Meta = &data.FrameMeta{Notices: []data.Notice{{Severity: data.NoticeSeverityWarning, Text: "partial"}}}
 	checkPointFrames(t, datapointFrameOptions{Kind: "state", Aggregate: "stateCount"}, []map[string]any{{"timestamp": 0, "error": "partial"}}, data.Frames{frame})
+}
+
+func TestNumericAggregateFallback(t *testing.T) {
+	v := float64(12)
+	frame := expectedPointFrame("sensor", []int64{1, 2}, data.NewField("Value", nil, []*float64{&v, nil}), data.FieldConfig{DisplayNameFromDS: "sensor"})
+	checkPointFrames(t, datapointFrameOptions{Label: "sensor", Aggregate: "average", EndMS: 2}, []map[string]any{
+		{"timestamp": 1, "value": 12}, {"timestamp": 2, "value": 12, "average": nil},
+	}, data.Frames{frame})
+}
+
+func TestStateBucketUsesFirstCountAndSkipsNaNCodes(t *testing.T) {
+	v := float64(3)
+	frame := expectedPointFrame("run", []int64{2}, data.NewField("Value", data.Labels{"state": "run"}, []*float64{&v}), data.FieldConfig{DisplayNameFromDS: "run"})
+	checkPointFrames(t, datapointFrameOptions{Kind: "state", Label: "{{state}}", Aggregate: "stateCount", EndMS: 2}, []map[string]any{
+		{"timestamp": 1, "stateAggregates": []any{map[string]any{"numericValue": math.NaN()}}},
+		{"timestamp": 2, "stateAggregates": []any{map[string]any{"numericValue": 1, "stateCount": 3}, map[string]any{"numericValue": 1, "stateCount": 9, "stringValue": "run"}}},
+	}, data.Frames{frame})
 }

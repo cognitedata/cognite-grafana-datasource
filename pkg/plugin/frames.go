@@ -26,15 +26,13 @@ type StateAggregate struct {
 	StringValue      string
 	HasDuration      bool
 	StateDuration    float64
-	HasCount         bool
 	StateCount       float64
-	HasTransitions   bool
 	StateTransitions float64
 }
 
 // StateBucket represents one bucket datapoint for state aggregates.
 type StateBucket struct {
-	Timestamp       int64
+	Timestamp       time.Time
 	StateAggregates []StateAggregate
 }
 
@@ -130,14 +128,12 @@ func stateValueFrame(name string, timestamps []time.Time, points []*StateValue, 
 	return data.NewFrame(label, data.NewField("Time", nil, timestamps), valueField)
 }
 
-func stateLabelForAgg(agg StateAggregate, states []StateSetEntry) string {
+func stateLabelForAgg(agg StateAggregate, names map[float64]string) string {
 	if agg.HasString {
 		return agg.StringValue
 	}
-	for _, s := range states {
-		if s.NumericValue == agg.NumericValue {
-			return s.StringValue
-		}
+	if name, ok := names[agg.NumericValue]; ok {
+		return name
 	}
 	return formatNumericCode(agg.NumericValue)
 }
@@ -146,19 +142,39 @@ func perStateName(label, state string) string {
 	if stateTokenRe.MatchString(label) {
 		return stateTokenRe.ReplaceAllLiteralString(label, state)
 	}
-	return fmt.Sprintf("%s · %s", label, state)
+	return fmt.Sprintf("%s Â· %s", label, state)
 }
 
 func perStateFrames(label string, buckets []StateBucket, aggregate string, states []StateSetEntry) data.Frames {
+	names := make(map[float64]string, len(states))
+	for _, state := range states {
+		if _, exists := names[state.NumericValue]; !exists {
+			names[state.NumericValue] = state.StringValue
+		}
+	}
 	seen := make(map[float64]string)
-	var reported []StateBucket
+	var reported []map[float64]float64
+	var timestamps []time.Time
 	for _, b := range buckets {
 		if len(b.StateAggregates) == 0 {
 			continue
 		}
-		reported = append(reported, b)
+		values := make(map[float64]float64, len(b.StateAggregates))
+		reported = append(reported, values)
+		timestamps = append(timestamps, b.Timestamp)
 		for _, agg := range b.StateAggregates {
-			seen[agg.NumericValue] = stateLabelForAgg(agg, states)
+			seen[agg.NumericValue] = stateLabelForAgg(agg, names)
+			if _, exists := values[agg.NumericValue]; exists {
+				continue
+			}
+			switch aggregate {
+			case "stateDuration":
+				values[agg.NumericValue] = agg.StateDuration
+			case "stateCount":
+				values[agg.NumericValue] = agg.StateCount
+			case "stateTransitions":
+				values[agg.NumericValue] = agg.StateTransitions
+			}
 		}
 	}
 
@@ -168,39 +184,14 @@ func perStateFrames(label string, buckets []StateBucket, aggregate string, state
 	}
 	slices.Sort(codes)
 
-	timestamps := make([]time.Time, len(reported))
-	for i, b := range reported {
-		timestamps[i] = time.UnixMilli(b.Timestamp).UTC()
-	}
-
 	frames := make(data.Frames, 0, len(codes))
 	for _, code := range codes {
 		stateLabel := seen[code]
 		name := perStateName(label, stateLabel)
 		vals := make([]*float64, len(reported))
-		for i, b := range reported {
-			var v float64
-			for _, agg := range b.StateAggregates {
-				if agg.NumericValue == code {
-					switch aggregate {
-					case "stateDuration":
-						if agg.HasDuration {
-							v = agg.StateDuration
-						}
-					case "stateCount":
-						if agg.HasCount {
-							v = agg.StateCount
-						}
-					case "stateTransitions":
-						if agg.HasTransitions {
-							v = agg.StateTransitions
-						}
-					}
-					break
-				}
-			}
-			valCopy := v
-			vals[i] = &valCopy
+		for i, values := range reported {
+			v := values[code]
+			vals[i] = &v
 		}
 		valueField := data.NewField("Value", data.Labels{"state": stateLabel}, vals)
 		cfg := &data.FieldConfig{DisplayNameFromDS: name}
@@ -217,7 +208,7 @@ func mostTimeInStateFrame(label string, buckets []StateBucket, states []StateSet
 	timestamps := make([]time.Time, len(buckets))
 	points := make([]*StateValue, len(buckets))
 	for i, b := range buckets {
-		timestamps[i] = time.UnixMilli(b.Timestamp).UTC()
+		timestamps[i] = b.Timestamp
 		var top *StateAggregate
 		for j := range b.StateAggregates {
 			agg := &b.StateAggregates[j]
@@ -258,13 +249,9 @@ func parseStateValueFromAny(raw any) *StateValue {
 	return sv
 }
 
-func parseStateBuckets(dps []map[string]any) ([]StateBucket, error) {
+func parseStateBuckets(dps []map[string]any, timestamps []time.Time) []StateBucket {
 	buckets := make([]StateBucket, 0, len(dps))
-	for _, dp := range dps {
-		ts, ok := number(dp["timestamp"])
-		if !ok {
-			return nil, fmt.Errorf("CDF datapoint has no valid timestamp")
-		}
+	for i, dp := range dps {
 		var aggs []StateAggregate
 		if rawList, ok := dp["stateAggregates"].([]any); ok {
 			aggs = make([]StateAggregate, 0, len(rawList))
@@ -274,7 +261,7 @@ func parseStateBuckets(dps []map[string]any) ([]StateBucket, error) {
 					continue
 				}
 				code, ok := number(m["numericValue"])
-				if !ok {
+				if !ok || math.IsNaN(code) {
 					continue
 				}
 				agg := StateAggregate{NumericValue: code}
@@ -287,54 +274,43 @@ func parseStateBuckets(dps []map[string]any) ([]StateBucket, error) {
 					agg.StateDuration = d
 				}
 				if c, ok := number(m["stateCount"]); ok {
-					agg.HasCount = true
 					agg.StateCount = c
 				}
 				if tr, ok := number(m["stateTransitions"]); ok {
-					agg.HasTransitions = true
 					agg.StateTransitions = tr
 				}
 				aggs = append(aggs, agg)
 			}
 		}
 		buckets = append(buckets, StateBucket{
-			Timestamp:       int64(ts),
+			Timestamp:       timestamps[i],
 			StateAggregates: aggs,
 		})
 	}
-	return buckets, nil
+	return buckets
 }
 
-func stateFramesFor(label string, dps []map[string]any, aggregate string, states []StateSetEntry) (data.Frames, bool, error) {
+func stateFramesFor(label string, dps []map[string]any, timestamps []time.Time, aggregate string, states []StateSetEntry) (data.Frames, bool) {
 	if aggregate == "dominantState" {
-		buckets, err := parseStateBuckets(dps)
-		if err != nil {
-			return nil, true, err
-		}
-		return data.Frames{mostTimeInStateFrame(label, buckets, states)}, true, nil
+		buckets := parseStateBuckets(dps, timestamps)
+		return data.Frames{mostTimeInStateFrame(label, buckets, states)}, true
 	}
 	if aggregate == "" || aggregate == "none" || aggregate == "interpolation" {
-		timestamps := make([]time.Time, len(dps))
 		points := make([]*StateValue, len(dps))
 		for i, dp := range dps {
-			ts, _ := number(dp["timestamp"]) // validated before frame conversion
-			timestamps[i] = time.UnixMilli(int64(ts)).UTC()
 			var value any = dp
 			if aggregate == "interpolation" {
 				value = dp[aggregate]
 			}
 			points[i] = parseStateValueFromAny(value)
 		}
-		return data.Frames{stateValueFrame(label, timestamps, points, states)}, true, nil
+		return data.Frames{stateValueFrame(label, timestamps, points, states)}, true
 	}
 	if perStateAggregates[aggregate] {
-		buckets, err := parseStateBuckets(dps)
-		if err != nil {
-			return nil, true, err
-		}
-		return perStateFrames(label, buckets, aggregate, states), true, nil
+		buckets := parseStateBuckets(dps, timestamps)
+		return perStateFrames(label, buckets, aggregate, states), true
 	}
-	return nil, false, nil
+	return nil, false
 }
 
 func appendUniqueWarning(dst []string, msg string) []string {
@@ -423,10 +399,7 @@ func buildDatapointFrames(refID string, points []map[string]any, opts datapointF
 		agg = ""
 	}
 	if opts.Kind == "state" {
-		frames, handled, err := stateFramesFor(opts.Label, dps, agg, opts.States)
-		if err != nil {
-			return nil, err
-		}
+		frames, handled := stateFramesFor(opts.Label, dps, timestamps, agg, opts.States)
 		if handled {
 			return attachWarningsToFrames(refID, frames, warnings), nil
 		}
@@ -446,7 +419,11 @@ func buildDatapointFrames(refID string, points []map[string]any, opts datapointF
 	}
 	values := make([]*float64, len(dps))
 	for i, dp := range dps {
-		if v, ok := number(dp[key]); ok {
+		raw, exists := dp[key]
+		if !exists {
+			raw = dp["value"]
+		}
+		if v, ok := number(raw); ok {
 			values[i] = &v
 		}
 	}
