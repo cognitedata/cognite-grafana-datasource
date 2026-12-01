@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"google.golang.org/protobuf/encoding/protowire"
 	"io"
 	"math"
 	"mime"
@@ -14,6 +13,7 @@ import (
 	"strconv"
 
 	pb "github.com/cognitedata/cognite-grafana-datasource/pkg/cdf/proto"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -63,24 +63,35 @@ type aggregateSelection struct {
 	Items      []aggregateItem `json:"items"`
 }
 
-func (s aggregateSelection) forItem(index int, item *pb.DataPointListItem) []string {
-	matches := func(q aggregateItem) bool {
-		return (q.ID != 0 && q.ID == item.Id) || (q.ExternalID != "" && q.ExternalID == item.ExternalId) ||
-			(q.InstanceID != nil && item.InstanceId != nil && q.InstanceID.Space == item.InstanceId.Space && q.InstanceID.ExternalID == item.InstanceId.ExternalId)
-	}
-	if index < len(s.Items) && matches(s.Items[index]) {
-		if names := s.Items[index].Aggregates; names != nil {
-			return names
+// Match each response to the earliest unused request for that series. Omitted
+// unknown items can shift positions, and repeated requests can select different aggregates.
+type aggregateMatcher struct {
+	aggregateSelection
+	used        []bool
+	firstUnused int
+}
+
+func (m *aggregateMatcher) take(item *pb.DataPointListItem) []string {
+	for i := m.firstUnused; i < len(m.Items); i++ {
+		q := m.Items[i]
+		if m.used[i] {
+			continue
 		}
-		return s.Aggregates
-	}
-	// Unknown series can be omitted from a response.
-	for _, q := range s.Items {
-		if q.Aggregates != nil && matches(q) {
+		matches := (q.ID != 0 && q.ID == item.Id) || (q.ExternalID != "" && q.ExternalID == item.ExternalId) ||
+			(q.InstanceID != nil && item.InstanceId != nil && q.InstanceID.Space == item.InstanceId.Space && q.InstanceID.ExternalID == item.InstanceId.ExternalId)
+		if !matches {
+			continue
+		}
+		m.used[i] = true
+		for m.firstUnused < len(m.used) && m.used[m.firstUnused] {
+			m.firstUnused++
+		}
+		if q.Aggregates != nil {
 			return q.Aggregates
 		}
+		break
 	}
-	return s.Aggregates
+	return m.Aggregates
 }
 
 // Bound the expansion of compact repeated messages before protobuf allocates them.
@@ -155,7 +166,9 @@ func (r *DatapointsResponse) decode(raw []byte, contentType string, selection ag
 		return errors.New("CDF returned an invalid protobuf datapoint response")
 	}
 	r.Items = make([]DatapointSeries, 0, len(response.Items))
-	for index, item := range response.Items {
+	matcher := aggregateMatcher{aggregateSelection: selection, used: make([]bool, len(selection.Items))}
+	for _, item := range response.Items {
+		aggregates := matcher.take(item)
 		series := DatapointSeries{ID: item.Id, ExternalID: item.ExternalId, IsString: item.IsString, IsStep: item.IsStep, Unit: item.Unit, UnitExternalID: item.UnitExternalId, NextCursor: item.NextCursor, Datapoints: []map[string]any{}}
 		if item.InstanceId != nil {
 			series.InstanceID = &InstanceID{Space: item.InstanceId.Space, ExternalID: item.InstanceId.ExternalId}
@@ -174,7 +187,7 @@ func (r *DatapointsResponse) decode(raw []byte, contentType string, selection ag
 			container := message.Get(variant).Message()
 			points := container.Get(container.Descriptor().Fields().ByName("datapoints")).List()
 			series.Datapoints = make([]map[string]any, points.Len())
-			fields := pointsFieldDescriptors(container.Descriptor().Fields().ByName("datapoints").Message(), selection.forItem(index, item))
+			fields := pointsFieldDescriptors(container.Descriptor().Fields().ByName("datapoints").Message(), aggregates)
 			for i := 0; i < points.Len(); i++ {
 				series.Datapoints[i] = datapointObject(points.Get(i).Message(), fields)
 			}
@@ -214,8 +227,9 @@ func datapointObject(message protoreflect.Message, fields []protoreflect.FieldDe
 				continue
 			}
 			values := make([]any, list.Len())
+			elementFields := pointsFieldDescriptors(field.Message(), nil)
 			for j := 0; j < list.Len(); j++ {
-				values[j] = datapointObject(list.Get(j).Message(), pointsFieldDescriptors(field.Message(), nil))
+				values[j] = datapointObject(list.Get(j).Message(), elementFields)
 			}
 			out[name] = values
 			continue

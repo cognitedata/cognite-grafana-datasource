@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
 	pb "github.com/cognitedata/cognite-grafana-datasource/pkg/cdf/proto"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"net/http"
-	"reflect"
-	"strings"
-	"testing"
 )
 
 func TestDatapointsProtobufVariants(t *testing.T) {
@@ -95,7 +97,7 @@ func TestDatapointTransportContentTypes(t *testing.T) {
 		{200, "text/html", "", []byte("wrong proxy")},
 		{403, "application/json", "gzip", gzipBytes(t, []byte(`{"error":{"message":"denied Bearer secret-token"}}`))},
 	} {
-		t.Run(tc.media+tc.encoding+string(rune(tc.status)), func(t *testing.T) {
+		t.Run(tc.media+tc.encoding+strconv.Itoa(tc.status), func(t *testing.T) {
 			client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", tc.media)
 				w.Header().Set("Content-Encoding", tc.encoding)
@@ -170,5 +172,31 @@ func BenchmarkAggregatePageDecode(b *testing.B) {
 		if err := response.decode(wire, "application/protobuf", selection); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestOmittedSeriesBeforeRepeatedAggregateRequests(t *testing.T) {
+	selection := aggregateSelection{Aggregates: []string{"average"}, Items: []aggregateItem{
+		{ID: 404}, {ID: 2}, {ID: 2, Aggregates: []string{"max"}},
+	}}
+	var message pb.DataPointListResponse
+	err := protojson.Unmarshal([]byte(`{"items":[{"id":2,"aggregateDatapoints":{"datapoints":[{"average":3}]}},{"id":2,"aggregateDatapoints":{"datapoints":[{"max":8}]}}]}`), &message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := proto.Marshal(&message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result DatapointsResponse
+	if err := result.decode(wire, "application/protobuf", selection); err != nil {
+		t.Fatal(err)
+	}
+	want := []DatapointSeries{
+		{ID: 2, Datapoints: []map[string]any{{"timestamp": json.Number("0"), "average": float64(3)}}},
+		{ID: 2, Datapoints: []map[string]any{{"timestamp": json.Number("0"), "max": float64(8)}}},
+	}
+	if !reflect.DeepEqual(result.Items, want) {
+		t.Errorf("decoded %+v, want %+v", result.Items, want)
 	}
 }
