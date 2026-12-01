@@ -208,6 +208,13 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 			return errors.New("Could not encode CDF request")
 		}
 	}
+	datapoints, wantsProtobuf := output.(*DatapointsResponse)
+	var selection aggregateSelection
+	if wantsProtobuf && len(payload) > 0 {
+		if err := json.Unmarshal(payload, &selection); err != nil {
+			return errors.New("Invalid datapoint request")
+		}
+	}
 	payload, compressed, err := compressRequest(payload)
 	if err != nil {
 		return errors.New("Could not compress CDF request")
@@ -230,7 +237,11 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		req.Header.Set("Accept", "application/json")
+		if wantsProtobuf {
+			req.Header.Set("Accept", "application/protobuf")
+		} else {
+			req.Header.Set("Accept", "application/json")
+		}
 		req.Header.Set("Accept-Encoding", "gzip")
 		if compressed {
 			req.Header.Set("Content-Encoding", "gzip")
@@ -259,6 +270,12 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 		}
 		if res.StatusCode >= 200 && res.StatusCode < 300 {
 			if output == nil {
+				return nil
+			}
+			if wantsProtobuf {
+				if err := datapoints.decode(data, res.Header.Get("Content-Type"), selection); err != nil {
+					return &Error{Status: http.StatusBadGateway, Message: err.Error()}
+				}
 				return nil
 			}
 			decoder := json.NewDecoder(bytes.NewReader(data))
