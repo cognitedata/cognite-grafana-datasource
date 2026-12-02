@@ -94,7 +94,9 @@ func planSeriesDatapoints(q backend.DataQuery, target seriesTarget, kind string)
 	switch {
 	case strings.EqualFold(zone, "utc"):
 		plan.Body.TimeZone = "UTC"
-	case !strings.EqualFold(zone, "browser"):
+	case strings.EqualFold(zone, "browser"):
+		return nil, errors.New("Resolve the browser time zone to an IANA time zone before requesting aggregates")
+	default:
 		plan.Body.TimeZone = zone
 	}
 	fill, warning := resolveFillLimit(parseGapFillConfig(target.GapFill), plan.Body.Granularity, target.Aggregation)

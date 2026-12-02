@@ -249,5 +249,48 @@
       "granularity": "1m"
     },
     "warning": "Gap filling is not available for totalVariation, so it was not applied."
+  },
+  {
+    "name": "daily aggregate across Oslo spring daylight-saving change",
+    "kind": "numeric",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "average",
+      "granularity": "1d",
+      "timeZone": "Europe/Oslo"
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          },
+          "targetUnit": "temperature:deg_f"
+        }
+      ],
+      "start": 1774652400000,
+      "end": 1774821600000,
+      "limit": 10000,
+      "aggregates": [
+        "average"
+      ],
+      "granularity": "1d",
+      "timeZone": "Europe/Oslo"
+    },
+    "warning": "",
+    "browserZone": "Europe/Oslo",
+    "range": [
+      1774652400000,
+      1774821600000
+    ]
   }
 ]
