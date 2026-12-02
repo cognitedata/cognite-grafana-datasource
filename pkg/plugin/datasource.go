@@ -87,19 +87,20 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 }
 
 type Query struct {
-	Tab  string `json:"tab"`
-	Hide bool   `json:"hide"`
+	Activity *activityTabConfig `json:"cogniteActivityTabQuery"`
+	Tab      string             `json:"tab"`
+	Hide     bool               `json:"hide"`
 }
 
 func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
 	response := backend.NewQueryDataResponse()
 	for _, q := range req.Queries {
-		response.Responses[q.RefID] = d.query(ctx, q)
+		response.Responses[q.RefID] = d.query(ctx, q, req.GetHTTPHeader(backend.OAuthIdentityTokenHeaderName))
 	}
 	return response, nil
 }
 
-func (*Datasource) query(ctx context.Context, q backend.DataQuery) backend.DataResponse {
+func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string) backend.DataResponse {
 	if err := ctx.Err(); err != nil {
 		return errorResponse(err)
 	}
@@ -114,6 +115,16 @@ func (*Datasource) query(ctx context.Context, q backend.DataQuery) backend.DataR
 		if model.Hide {
 			return backend.DataResponse{}
 		}
+	}
+	if model != nil && model.Tab == "CogniteActivity" {
+		if d.configErr != nil {
+			return backend.ErrDataResponse(http.StatusBadRequest, d.configErr.Error())
+		}
+		frames, err := d.cogniteActivityTab(ctx, auth, q, model.Activity)
+		if err != nil {
+			return errorResponse(err)
+		}
+		return backend.DataResponse{Frames: frames}
 	}
 	return backend.ErrDataResponse(backend.StatusNotImplemented, "Backend querying is not supported yet")
 }
