@@ -215,3 +215,34 @@ func TestCogniteActivityTab(t *testing.T) {
 		}
 	})
 }
+
+func TestActivityJSONCellsAndSort(t *testing.T) {
+	value, err := decodeOrderedJSON([]byte(`{"b":[1.0,9007199254740993,-0,1e400],"10":true,"2":"<&\n"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"2":"<&\n","10":true,"b":[1,9007199254740992,0,null]}`
+	records := []orderedActivityRecord{{Props: map[string]any{"payload": value}}}
+	frame := buildActivityDataFrame(records, []string{"payload"}, nil, "assets", "asset", nil, "A")
+	if got := *frame.Fields[0].At(0).(*string); got != want {
+		t.Fatalf("cell = %q, want %q", got, want)
+	}
+	equivalent, err := decodeOrderedJSON([]byte(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compareActivityValues(value, equivalent) != 0 {
+		t.Fatal("equivalent JSON cells must tie during sorting")
+	}
+	if compareActivityValues("😀", "Ａ") >= 0 {
+		t.Fatal("activity strings must sort by UTF-16 code unit")
+	}
+}
+
+func TestActivityEmptyResourceName(t *testing.T) {
+	rows := []orderedActivityRecord{{Props: map[string]any{"assets": []any{map[string]any{"space": "s", "externalId": "a"}}}}}
+	frame := buildActivityDataFrame(rows, nil, nil, "assets", "asset", map[InstanceID]string{{"s", "a"}: ""}, "A")
+	if got := frame.Fields[0].At(0).(*string); got != nil {
+		t.Fatalf("empty joined resource name = %q, want null", *got)
+	}
+}

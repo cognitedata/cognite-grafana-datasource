@@ -1,8 +1,9 @@
 package plugin
 
 import (
-	"github.com/grafana/grafana-plugin-sdk-go/data"
 	"time"
+
+	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
 
 func newNullableTimeField(name string, n int, at func(i int) any) *data.Field {

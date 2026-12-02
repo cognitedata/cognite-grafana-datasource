@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/cognitedata/cognite-grafana-datasource/pkg/cdf"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -334,10 +335,8 @@ func compareActivityValues(a, b any) int {
 	}
 	sa := activityCellText(a)
 	sb := activityCellText(b)
-	return strings.Compare(sa, sb)
+	return slices.Compare(utf16.Encode([]rune(sa)), utf16.Encode([]rune(sb)))
 }
-
-func activityCellText(v any) string { return renderLabelToken("", v, true) }
 
 func activityPropertyType(view *orderedViewDef, col string) string {
 	if view == nil {
@@ -439,12 +438,12 @@ func matchedActivityResourceNames(raw any, selectedNames map[InstanceID]string) 
 
 func (d *Datasource) fetchOrderedActivityInstances(ctx context.Context, auth string, body map[string]any, viewSpace, viewKey string) ([]orderedActivityRecord, error) {
 	type instance struct {
-		Space           string
-		ExternalID      string
-		CreatedTime     *int64
-		LastUpdatedTime *int64
-		Version         *int64
-		Properties      map[string]map[string]json.RawMessage
+		Space           string                                `json:"space"`
+		ExternalID      string                                `json:"externalId"`
+		CreatedTime     *int64                                `json:"createdTime"`
+		LastUpdatedTime *int64                                `json:"lastUpdatedTime"`
+		Version         *int64                                `json:"version"`
+		Properties      map[string]map[string]json.RawMessage `json:"properties"`
 	}
 	items, err := cdf.FetchItems[instance](ctx, d.client, auth, http.MethodPost, "/models/instances/list", nil, body)
 	if err != nil {
