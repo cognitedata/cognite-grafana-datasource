@@ -1,0 +1,253 @@
+[
+  {
+    "name": "raw numeric conversion",
+    "kind": "numeric",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "none"
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          },
+          "targetUnit": "temperature:deg_f"
+        }
+      ],
+      "start": 0,
+      "end": 600000,
+      "limit": 100000
+    },
+    "warning": ""
+  },
+  {
+    "name": "raw string",
+    "kind": "string",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": ""
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          }
+        }
+      ],
+      "start": 0,
+      "end": 600000,
+      "limit": 100000
+    },
+    "warning": ""
+  },
+  {
+    "name": "latest ignores aggregate settings",
+    "kind": "state",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "average",
+      "granularity": "1m",
+      "timeZone": "Europe/Oslo",
+      "gapFill": {
+        "mode": "granularity"
+      },
+      "latestValue": true
+    },
+    "path": "/timeseries/data/latest",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          },
+          "before": 600000
+        }
+      ]
+    },
+    "warning": ""
+  },
+  {
+    "name": "numeric aggregate with fill",
+    "kind": "numeric",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "average",
+      "granularity": "1m",
+      "timeZone": "utc",
+      "gapFill": {
+        "mode": "duration",
+        "limit": "4h"
+      }
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          },
+          "targetUnit": "temperature:deg_f",
+          "fill": {
+            "limit": "4h"
+          }
+        }
+      ],
+      "start": 0,
+      "end": 600000,
+      "limit": 10000,
+      "aggregates": [
+        "average"
+      ],
+      "granularity": "1m",
+      "timeZone": "UTC"
+    },
+    "warning": ""
+  },
+  {
+    "name": "derived state aggregate",
+    "kind": "state",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "dominantState",
+      "granularity": "1m",
+      "timeZone": "Europe/Oslo"
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          }
+        }
+      ],
+      "start": 0,
+      "end": 600000,
+      "limit": 10000,
+      "aggregates": [
+        "stateDuration"
+      ],
+      "granularity": "1m",
+      "timeZone": "Europe/Oslo"
+    },
+    "warning": ""
+  },
+  {
+    "name": "string status aggregate",
+    "kind": "string",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "durationBad",
+      "granularity": "1m"
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          }
+        }
+      ],
+      "start": 0,
+      "end": 600000,
+      "limit": 10000,
+      "aggregates": [
+        "durationBad"
+      ],
+      "granularity": "1m"
+    },
+    "warning": ""
+  },
+  {
+    "name": "unsupported fill produces a notice",
+    "kind": "numeric",
+    "target": {
+      "tab": "CogniteTimeSeries",
+      "cogniteTimeSeries": {
+        "instanceId": {
+          "space": "sp",
+          "externalId": "series"
+        },
+        "targetUnit": "temperature:deg_f"
+      },
+      "aggregation": "totalVariation",
+      "granularity": "1m",
+      "gapFill": {
+        "mode": "granularity"
+      }
+    },
+    "path": "/timeseries/data/list",
+    "body": {
+      "items": [
+        {
+          "instanceId": {
+            "space": "sp",
+            "externalId": "series"
+          },
+          "targetUnit": "temperature:deg_f"
+        }
+      ],
+      "start": 0,
+      "end": 600000,
+      "limit": 10000,
+      "aggregates": [
+        "totalVariation"
+      ],
+      "granularity": "1m"
+    },
+    "warning": "Gap filling is not available for totalVariation, so it was not applied."
+  }
+]
