@@ -29,25 +29,28 @@ func TestModelSchemaProjection(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		query, root string
+		rowIsSeries bool
 		keys        []string
 	}{
-		{"{ s:series { edges { node { externalId } } } }", "s", []string{"_root"}},
-		{"{ assets { items { name p:primary { space } history { edges { node { externalId } } } p:primary { externalId } } } series { edges { node { space } } } }", "assets", []string{"p", "history"}},
-		{"fragment Picks on Pump { gauge:pressure { name } } query Read { assets { items { ...Picks ... on Asset { primary { space } } } } }", "assets", []string{"gauge", "primary"}},
-		{"{ assets { items { name } } }", "assets", nil},
-		{"{ assets @skip(if:true) {items{name}} series { edges {node { externalId }} } }", "series", []string{"_root"}},
-		{"query Q($show:Boolean=false) { ...A @include(if:$show) ... on ModelQuery @skip(if:true){assets {items{name}}} series {edges{node{space}}} } fragment A on ModelQuery {assets {items{name}}}", "series", []string{"_root"}},
-		{"{ assets { items { ... on Pump { reading:pressure { name } } ... on Valve { reading:relatedAsset { name } } primary {space} } } }", "assets", []string{"primary"}},
-		{"{ assets { items { ... on Valve { reading:relatedAsset {name} } ... on Pump { reading:pressure {name} } } } }", "assets", nil},
-		{"{ assets @skip(if:true) {items{name}} }", "", nil},
-		{"{ assets { items { name } } assets { items { primary { externalId } } } }", "assets", []string{"primary"}},
+		{"{ s:series { edges { node { externalId } } } }", "s", true, nil},
+		{"{ assets { items { name p:primary { space } history { edges { node { externalId } } } p:primary { externalId } } } series { edges { node { space } } } }", "assets", false, []string{"p", "history"}},
+		{"fragment Picks on Pump { gauge:pressure { name } } query Read { assets { items { ...Picks ... on Asset { primary { space } } } } }", "assets", false, []string{"gauge", "primary"}},
+		{"{ assets { items { name } } }", "assets", false, nil},
+		{"{ assets @skip(if:true) {items{name}} series { edges {node { externalId }} } }", "series", true, nil},
+		{"query Q($show:Boolean=false) { ...A @include(if:$show) ... on ModelQuery @skip(if:true){assets {items{name}}} series {edges{node{space}}} } fragment A on ModelQuery {assets {items{name}}}", "series", true, nil},
+		{"{ assets { items { ... on Pump { reading:pressure { name } } ... on Valve { reading:relatedAsset { name } } primary {space} } } }", "assets", false, []string{"primary"}},
+		{"{ assets { items { ... on Valve { reading:relatedAsset {name} } ... on Pump { reading:pressure {name} } } } }", "assets", false, nil},
+		{"{ assets @skip(if:true) {items{name}} }", "", false, nil},
+		{"{ assets { items { name } } assets { items { primary { externalId } } } }", "assets", false, []string{"primary"}},
+		{"{ series { edges { node { _root: externalId } } } }", "series", true, nil},
+		{"{ assets { items { _root: primary { externalId } } } }", "assets", false, []string{"_root"}},
 	} {
 		root, err := firstModelField(tc.query, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := schema.seriesKeys(root); root.key != tc.root || !slices.Equal(got, tc.keys) {
-			t.Errorf("%s: root=%s, series=%v; want %s %v", tc.query, root.key, got, tc.root, tc.keys)
+		if got := schema.projectSeries(root); root.key != tc.root || got.rowIsSeries != tc.rowIsSeries || !slices.Equal(got.fieldKeys, tc.keys) {
+			t.Errorf("%s: root=%q, projection=%+v; want root=%q rowIsSeries=%t fieldKeys=%v", tc.query, root.key, got, tc.root, tc.rowIsSeries, tc.keys)
 		}
 	}
 }

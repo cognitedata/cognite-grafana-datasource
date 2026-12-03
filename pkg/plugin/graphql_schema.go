@@ -11,9 +11,11 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// The CDF model schema can expose a series directly or through a connection.
-// Keys identify response fields, so preserve aliases and first-selection order.
-const timeSeriesRootKey = "_root"
+// A row can be a series and also expose series-valued fields under arbitrary aliases.
+type gqlSeriesProjection struct {
+	rowIsSeries bool
+	fieldKeys   []string
+}
 
 type gqlTypeRef struct {
 	Name   string      `json:"name"`
@@ -220,7 +222,7 @@ func modelFieldByKey(fields []gqlSelectedField, key string) (gqlSelectedField, b
 	return merged, merged.key != ""
 }
 
-func (s *gqlSchema) seriesKeys(root gqlSelectedField) []string {
+func (s *gqlSchema) projectSeries(root gqlSelectedField) gqlSeriesProjection {
 	types := make(map[string]gqlSchemaType, len(s.Types))
 	for _, t := range s.Types {
 		types[t.Name] = t
@@ -262,16 +264,12 @@ func (s *gqlSchema) seriesKeys(root gqlSelectedField) []string {
 	} else if edges, ok := modelFieldByKey(root.children, "edges"); ok {
 		node, ok := modelFieldByKey(edges.children, "node")
 		if !ok {
-			return nil
+			return gqlSeriesProjection{}
 		}
 		rowType, row = selectionType(selectionType(rowType, edges), node), node
 	}
 	isSeriesKey := map[string]bool{}
 	var keys []string
-	if isSeries(rowType) {
-		keys = append(keys, timeSeriesRootKey)
-		isSeriesKey[timeSeriesRootKey] = true
-	}
 	for _, field := range row.children {
 		name := selectionType(rowType, field)
 		series := isSeries(name) || isSeries(fieldType(name, "items")) || isSeries(fieldType(fieldType(name, "edges"), "node"))
@@ -283,5 +281,5 @@ func (s *gqlSchema) seriesKeys(root gqlSelectedField) []string {
 		isSeriesKey[field.key] = series && (!seen || previous)
 	}
 	keys = slices.DeleteFunc(keys, func(key string) bool { return !isSeriesKey[key] })
-	return keys
+	return gqlSeriesProjection{rowIsSeries: isSeries(rowType), fieldKeys: keys}
 }
