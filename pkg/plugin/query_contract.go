@@ -16,18 +16,23 @@ const maxQueryPayloadBytes = 1 << 20
 
 // Parse operations rather than scanning text: comments, fragments and string
 // literals must not change which operations can be executed with shared credentials.
-func validateReadOnlyGraphQL(query string) error {
+func parseReadOnlyGraphQL(query string) (*ast.QueryDocument, error) {
 	if len(query) > maxQueryPayloadBytes {
-		return errors.New("GraphQL query exceeds 1 MiB")
+		return nil, errors.New("GraphQL query exceeds 1 MiB")
 	}
 	doc, err := parser.ParseQueryWithTokenLimit(&ast.Source{Input: query}, 10000)
 	if err != nil {
-		return errors.New("Invalid GraphQL query")
+		return nil, errors.New("Invalid GraphQL query")
 	}
 	if len(doc.Operations) != 1 || doc.Operations[0].Operation != ast.Query {
-		return errors.New("Exactly one read-only GraphQL query operation is supported")
+		return nil, errors.New("Exactly one read-only GraphQL query operation is supported")
 	}
-	return nil
+	return doc, nil
+}
+
+func validateReadOnlyGraphQL(query string) error {
+	_, err := parseReadOnlyGraphQL(query)
+	return err
 }
 
 const modelVersionsQuery = `query getDataModelVersionsById($space: String!, $externalId: String!) {
