@@ -5,6 +5,8 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"strconv"
+	"sync"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
@@ -40,27 +42,47 @@ func (d *Datasource) querySeries(ctx context.Context, auth string, q backend.Dat
 	if err != nil {
 		return backend.ErrDataResponse(http.StatusBadRequest, err.Error())
 	}
-	var warnings []string
+	// Optional lookups may fail independently. Cancel them on primary failure and
+	// join them before reading their results so warning order stays deterministic.
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var workers sync.WaitGroup
 	var states []StateSetEntry
+	var stateErr, labelErr, overlayErr error
+	var overlay *data.Frame
+	label := cmp.Or(model.Label, id.Space+":"+id.ExternalID)
 	if kind == "state" {
 		relation, _ := orderedToPlainMap(props["stateSet"]).(map[string]any)
 		ref := InstanceID{stringProp(relation["space"]), stringProp(relation["externalId"])}
 		if ref.Space != "" && ref.ExternalID != "" {
-			states, err = d.getStateSet(ctx, auth, ref)
-			if err != nil {
-				warnings = append(warnings, "Couldn't read the state set: "+err.Error())
-			}
+			workers.Go(func() { states, stateErr = d.getStateSet(workCtx, auth, ref) })
 		}
 	}
-	label, err := d.seriesDisplayName(ctx, auth, model, *id)
-	if err != nil {
-		warnings = append(warnings, "Couldn't build the labels: "+err.Error())
+	if labelContainsVariableProps(model.Label) {
+		workers.Go(func() { label, labelErr = d.seriesDisplayName(workCtx, auth, model, *id) })
 	}
-	warnings = appendUniqueWarning(warnings, plan.Warning)
-	result, err := d.client.Datapoints(ctx, auth, plan.Path, plan.Body)
+	if model.Overlay.Enabled {
+		workers.Go(func() { overlay, overlayErr = d.fetchActivityOverlay(workCtx, auth, q, model.Overlay, id) })
+	}
+	result, err := d.client.Datapoints(workCtx, auth, plan.Path, plan.Body)
+	if err != nil {
+		cancel()
+	}
+	workers.Wait()
+	if ctx.Err() != nil {
+		return errorResponse(ctx.Err())
+	}
 	if err != nil {
 		return errorResponse(err)
 	}
+	var warnings []string
+	if stateErr != nil {
+		warnings = append(warnings, "Couldn't read the state set: "+stateErr.Error())
+	}
+	if labelErr != nil {
+		warnings = append(warnings, "Couldn't build the labels: "+labelErr.Error())
+	}
+	warnings = appendUniqueWarning(warnings, plan.Warning)
 	opts := datapointFrameOptions{
 		Warnings: warnings, Label: label, Kind: kind, States: states,
 		Aggregate: model.Aggregation, Granularity: plan.Body.Granularity,
@@ -69,6 +91,15 @@ func (d *Datasource) querySeries(ctx context.Context, auth string, q backend.Dat
 	}
 	var frames data.Frames
 	for _, item := range result.Items {
+		if label == "" {
+			opts.Label = item.ExternalID
+			if opts.Label == "" {
+				opts.Label = strconv.FormatInt(item.ID, 10)
+			}
+			if len(plan.Body.Aggregates) > 0 {
+				opts.Label = plan.Body.Aggregates[0] + " " + opts.Label
+			}
+		}
 		series, err := buildDatapointFrames(q.RefID, item.Datapoints, opts)
 		if err != nil {
 			return errorResponse(err)
@@ -78,12 +109,8 @@ func (d *Datasource) querySeries(ctx context.Context, auth string, q backend.Dat
 	if len(result.Items) > 0 {
 		warnings = nil
 	}
-	overlay, err := d.fetchActivityOverlay(ctx, auth, q, model.Overlay, id)
-	if ctx.Err() != nil {
-		return errorResponse(ctx.Err())
-	}
-	if err != nil {
-		warnings = append(warnings, "Couldn't load activity overlay: "+err.Error())
+	if overlayErr != nil {
+		warnings = append(warnings, "Couldn't load activity overlay: "+overlayErr.Error())
 	} else if overlay != nil {
 		frames = append(frames, overlay)
 	}
@@ -91,18 +118,18 @@ func (d *Datasource) querySeries(ctx context.Context, auth string, q backend.Dat
 }
 
 func (d *Datasource) seriesDisplayName(ctx context.Context, auth string, model *Query, id InstanceID) (string, error) {
-	fallback := id.Space + ":" + id.ExternalID
-	if !labelContainsVariableProps(model.Label) {
-		return cmp.Or(model.Label, fallback), nil
-	}
 	view := View{cmp.Or(model.Series.Space, baseSeriesView.Space), cmp.Or(model.Series.ExternalID, baseSeriesView.ExternalID), cmp.Or(model.Series.Version, baseSeriesView.Version)}
-	inst, err := d.fetchDMSInstance(ctx, auth, view, id)
-	if err != nil {
-		return fallback, err
-	}
+	var metadata sync.WaitGroup
+	var inst *dmsInstance
+	var instErr error
+	metadata.Go(func() { inst, instErr = d.fetchDMSInstance(ctx, auth, view, id) })
 	def, err := d.fetchOrderedDMSView(ctx, auth, view)
+	metadata.Wait()
+	if instErr != nil {
+		return "", instErr
+	}
 	if err != nil {
-		return fallback, err
+		return "", err
 	}
 	props := map[string]any{}
 	if inst != nil {
@@ -112,7 +139,7 @@ func (d *Datasource) seriesDisplayName(ctx context.Context, auth string, model *
 	if labelReferencesProp(model.Label, "unit") {
 		unit, err := resolveEffectiveUnit(ctx, d, auth, props["unit"], model.Series.TargetUnit)
 		if err != nil {
-			return fallback, err
+			return "", err
 		}
 		if unit != nil {
 			props["unit"] = unit

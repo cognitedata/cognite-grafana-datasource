@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -368,7 +369,7 @@ func TestTimeSeriesStateDominantPerStateAndValidation(t *testing.T) {
 	})
 }
 
-func TestStringRawSeriesFrameAndLimitWarning(t *testing.T) {
+func TestStringRawSeriesFrameAndStateLabel(t *testing.T) {
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
 
@@ -530,5 +531,87 @@ func TestSeriesLatestOverlayFailureKeepsDatapoint(t *testing.T) {
 	}
 	if frame.Meta == nil || len(frame.Meta.Notices) != 1 || !strings.Contains(frame.Meta.Notices[0].Text, "Couldn't load activity overlay") {
 		t.Fatalf("missing overlay notice: %+v", frame.Meta)
+	}
+}
+
+func TestSeriesLabelFallbackFromDatapointResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		viewFails bool
+	}{
+		{"view lookup failed", true}, {"empty interpolated label", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/instances/byids"):
+					_, _ = w.Write([]byte(`{"items":[{"space":"s","externalId":"x","properties":{"cdf_cdm":{"CogniteTimeSeries/v1":{"name":""}}}}]}`))
+				case strings.HasSuffix(r.URL.Path, "/views/byids"):
+					if tc.viewFails {
+						http.Error(w, "forbidden", 403)
+						return
+					}
+					_, _ = w.Write([]byte(`{"items":[{"properties":{"name":{}}}]}`))
+				case strings.HasSuffix(r.URL.Path, "/data/list"):
+					_, _ = w.Write([]byte(`{"items":[{"externalId":"pump","datapoints":[]},{"id":42,"datapoints":[]}]}`))
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			})
+			resp := ds.query(t.Context(), backend.DataQuery{RefID: "A", JSON: []byte(`{"tab":"CogniteTimeSeries","aggregation":"average","label":"{{name}}","cogniteTimeSeries":{"instanceId":{"space":"s","externalId":"x"}}}`)}, "Bearer alice")
+			if resp.Error != nil || len(resp.Frames) != 2 {
+				t.Fatalf("unexpected response: %+v", resp)
+			}
+			for i, want := range []string{"average pump", "average 42"} {
+				frame := resp.Frames[i]
+				if frame.Name != want || frame.Fields[1].Config.DisplayNameFromDS != want {
+					t.Errorf("frame %d: got %q, want %q", i, frame.Name, want)
+				}
+			}
+			meta := resp.Frames[0].Meta
+			hasWarning := meta != nil && len(meta.Notices) > 0 && strings.Contains(meta.Notices[0].Text, "Couldn't build the labels")
+			if hasWarning != tc.viewFails {
+				t.Errorf("unexpected label warning: %+v", meta)
+			}
+		})
+	}
+}
+
+func TestSeriesPrimaryFailureCancelsConcurrentOverlay(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ds := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/instances/byids"):
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		case strings.HasSuffix(r.URL.Path, "/instances/list"):
+			_, _ = io.Copy(io.Discard, r.Body)
+			close(started)
+			select {
+			case <-r.Context().Done():
+			case <-ctx.Done():
+			}
+			close(stopped)
+		case strings.HasSuffix(r.URL.Path, "/data/latest"):
+			select {
+			case <-started:
+				http.Error(w, "forbidden", 403)
+			case <-ctx.Done():
+			}
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	})
+	resp := ds.query(ctx, backend.DataQuery{JSON: []byte(`{"tab":"CogniteTimeSeries","latestValue":true,"cogniteTimeSeries":{"instanceId":{"space":"s","externalId":"x"}},"cogniteActivityQuery":{"enabled":true,"space":"s","externalId":"Activity","version":"v1"}}`)}, "Bearer alice")
+	if resp.Status != 403 || len(resp.Frames) != 0 {
+		t.Fatalf("expected primary error: %+v", resp)
+	}
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("overlay did not stop after primary failure")
 	}
 }
