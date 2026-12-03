@@ -87,9 +87,12 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 }
 
 type Query struct {
-	Activity *activityTabConfig `json:"cogniteActivityTabQuery"`
-	Tab      string             `json:"tab"`
-	Hide     bool               `json:"hide"`
+	seriesTarget
+	Label    string               `json:"label"`
+	Overlay  activityOverlayQuery `json:"cogniteActivityQuery"`
+	Activity *activityTabConfig   `json:"cogniteActivityTabQuery"`
+	Tab      string               `json:"tab"`
+	Hide     bool                 `json:"hide"`
 }
 
 func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
@@ -116,9 +119,12 @@ func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string
 			return backend.DataResponse{}
 		}
 	}
-	if model != nil && model.Tab == "CogniteActivity" {
+	if model != nil && (model.Tab == "CogniteActivity" || model.Tab == "CogniteTimeSeries") {
 		if d.configErr != nil {
 			return backend.ErrDataResponse(http.StatusBadRequest, d.configErr.Error())
+		}
+		if model.Tab == "CogniteTimeSeries" {
+			return d.querySeries(ctx, auth, q, model)
 		}
 		frames, err := d.cogniteActivityTab(ctx, auth, q, model.Activity)
 		if err != nil {

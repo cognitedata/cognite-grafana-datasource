@@ -142,7 +142,7 @@ func perStateName(label, state string) string {
 	if stateTokenRe.MatchString(label) {
 		return stateTokenRe.ReplaceAllLiteralString(label, state)
 	}
-	return fmt.Sprintf("%s Â· %s", label, state)
+	return fmt.Sprintf("%s · %s", label, state)
 }
 
 func perStateFrames(label string, buckets []StateBucket, aggregate string, states []StateSetEntry) data.Frames {
@@ -360,6 +360,7 @@ const datapointsLimitWarning = "You have reached the data points limit, and some
 
 type datapointFrameOptions struct {
 	Label, Kind, Aggregate, Granularity string
+	Warnings                            []string
 	States                              []StateSetEntry
 	Latest                              bool
 	StartMS, EndMS                      int64
@@ -369,7 +370,8 @@ type datapointFrameOptions struct {
 // buildDatapointFrames converts one CDF series. Apply response limits before trimming
 // aggregate buckets to the dashboard time range.
 func buildDatapointFrames(refID string, points []map[string]any, opts datapointFrameOptions) (data.Frames, error) {
-	var warnings, calculationErrors []string
+	warnings := slices.Clone(opts.Warnings)
+	var calculationErrors []string
 	if opts.Limit > 0 && len(points) >= opts.Limit {
 		warnings = append(warnings, datapointsLimitWarning)
 	}
