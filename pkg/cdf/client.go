@@ -72,6 +72,25 @@ func NewClient(s Settings, secret string, transport *http.Client) (*Client, erro
 
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 
+// Keep the per-attempt deadline visible through body decoding. On timeout a
+// transport may close a stalled body with EOF instead of returning a timeout error.
+func (c *Client) doAndRead(req *http.Request, limit int64) (*http.Response, []byte, error) {
+	ctx, cancel := context.WithTimeout(req.Context(), c.http.Timeout)
+	defer cancel()
+	res, err := c.http.Do(req.WithContext(ctx))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		return nil, nil, err
+	}
+	body, err := readResponse(res, limit)
+	if ctx.Err() != nil {
+		return res, nil, ctx.Err()
+	}
+	return res, body, err
+}
+
 // A forwarded identity is supplied per operation, never stored on the instance.
 func (c *Client) usesClientCredentials() bool {
 	return c.settings.ClientCredentials && !c.settings.PassThrough
@@ -114,7 +133,7 @@ func (c *Client) authorization(ctx context.Context, forwarded string) (string, e
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept-Encoding", "gzip")
-	res, err := c.http.Do(req)
+	res, data, err := c.doAndRead(req, 1<<20)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -122,17 +141,10 @@ func (c *Client) authorization(ctx context.Context, forwarded string) (string, e
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "", context.DeadlineExceeded
 		}
+		if res != nil {
+			return "", &Error{Status: http.StatusBadGateway, Message: "Could not decode OAuth response"}
+		}
 		return "", &Error{Status: http.StatusBadGateway, Message: "OAuth token request failed"}
-	}
-	data, readErr := readResponse(res, 1<<20)
-	if readErr != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		if errors.Is(readErr, context.DeadlineExceeded) {
-			return "", context.DeadlineExceeded
-		}
-		return "", &Error{Status: http.StatusBadGateway, Message: "Could not decode OAuth response"}
 	}
 	if res.StatusCode != http.StatusOK {
 		return "", &Error{Status: res.StatusCode, Message: fmt.Sprintf("OAuth token request failed (HTTP %d)", res.StatusCode)}
@@ -248,7 +260,7 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 		}
 		req.Header.Set("x-cdp-sdk", "CogniteGrafanaDatasource:"+c.version)
 		req.Header.Set("x-cdp-app", "Cognite Grafana Datasource")
-		res, err := c.http.Do(req)
+		res, data, err := c.doAndRead(req, maxResponseBytes)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -256,17 +268,10 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 			if errors.Is(err, context.DeadlineExceeded) {
 				return context.DeadlineExceeded
 			}
+			if res != nil {
+				return &Error{Status: http.StatusBadGateway, Message: err.Error()}
+			}
 			return &Error{Status: http.StatusBadGateway, Message: "CDF request failed; check cluster connectivity and TLS configuration"}
-		}
-		data, readErr := readResponse(res, maxResponseBytes)
-		if readErr != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if errors.Is(readErr, context.DeadlineExceeded) {
-				return context.DeadlineExceeded
-			}
-			return &Error{Status: http.StatusBadGateway, Message: readErr.Error()}
 		}
 		if res.StatusCode >= 200 && res.StatusCode < 300 {
 			if output == nil {
