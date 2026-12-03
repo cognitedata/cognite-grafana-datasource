@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/cognitedata/cognite-grafana-datasource/pkg/cdf"
 	"github.com/vektah/gqlparser/v2/ast"
@@ -80,8 +81,59 @@ type gqlSelectedField struct {
 	children          []gqlSelectedField
 }
 
+// Directive conditions use the operation default only when the caller omitted the variable.
+func includeModelSelection(selection ast.Selection, defaults ast.VariableDefinitionList, variables map[string]any) (bool, error) {
+	var directives ast.DirectiveList
+	switch n := selection.(type) {
+	case *ast.Field:
+		directives = n.Directives
+	case *ast.InlineFragment:
+		directives = n.Directives
+	case *ast.FragmentSpread:
+		directives = n.Directives
+	}
+	include := true
+	for _, directive := range directives {
+		if directive.Name != "skip" && directive.Name != "include" {
+			continue
+		}
+		arg := directive.Arguments.ForName("if")
+		if arg == nil {
+			return false, errors.New("GraphQL conditional directive requires an if argument")
+		}
+		value := arg.Value
+		var condition bool
+		if value.Kind == ast.Variable {
+			supplied, exists := variables[value.Raw]
+			if exists {
+				var ok bool
+				condition, ok = supplied.(bool)
+				if !ok {
+					return false, errors.New("GraphQL directive variable must be Boolean")
+				}
+			} else {
+				def := defaults.ForName(value.Raw)
+				if def == nil || def.DefaultValue == nil {
+					return false, errors.New("Missing GraphQL directive variable")
+				}
+				value = def.DefaultValue
+			}
+		}
+		if value.Kind != ast.Variable {
+			if value.Kind != ast.BooleanValue {
+				return false, errors.New("GraphQL directive condition must be Boolean")
+			}
+			condition = value.Raw == "true"
+		}
+		if (directive.Name == "skip" && condition) || (directive.Name == "include" && !condition) {
+			include = false
+		}
+	}
+	return include, nil
+}
+
 // Expand fragments with a separate budget: a small document can spread a fragment many times.
-func firstModelField(query string) (gqlSelectedField, error) {
+func firstModelField(query string, variables map[string]any) (gqlSelectedField, error) {
 	doc, err := parseReadOnlyGraphQL(query)
 	if err != nil {
 		return gqlSelectedField{}, err
@@ -99,6 +151,13 @@ func firstModelField(query string) (gqlSelectedField, error) {
 			remaining--
 			if remaining < 0 || depth > 64 {
 				return nil, errors.New("GraphQL selection exceeds the expansion limit")
+			}
+			include, err := includeModelSelection(s, doc.Operations[0].VariableDefinitions, variables)
+			if err != nil {
+				return nil, err
+			}
+			if !include {
+				continue
 			}
 			switch n := s.(type) {
 			case *ast.Field:
@@ -138,7 +197,8 @@ func firstModelField(query string) (gqlSelectedField, error) {
 		return gqlSelectedField{}, err
 	}
 	if len(fields) == 0 {
-		return gqlSelectedField{}, errors.New("GraphQL query has no root field")
+		// A valid operation can skip every root field.
+		return gqlSelectedField{}, nil
 	}
 	root, _ := modelFieldByKey(fields, fields[0].key)
 	return root, nil
@@ -206,20 +266,22 @@ func (s *gqlSchema) seriesKeys(root gqlSelectedField) []string {
 		}
 		rowType, row = selectionType(selectionType(rowType, edges), node), node
 	}
-	seen := map[string]bool{}
+	isSeriesKey := map[string]bool{}
 	var keys []string
 	if isSeries(rowType) {
 		keys = append(keys, timeSeriesRootKey)
-		seen[timeSeriesRootKey] = true
+		isSeriesKey[timeSeriesRootKey] = true
 	}
 	for _, field := range row.children {
 		name := selectionType(rowType, field)
-		if len(field.children) > 0 && (isSeries(name) || isSeries(fieldType(name, "items")) || isSeries(fieldType(fieldType(name, "edges"), "node"))) {
-			if !seen[field.key] {
-				seen[field.key] = true
-				keys = append(keys, field.key)
-			}
+		series := isSeries(name) || isSeries(fieldType(name, "items")) || isSeries(fieldType(fieldType(name, "edges"), "node"))
+		previous, seen := isSeriesKey[field.key]
+		if !seen {
+			keys = append(keys, field.key)
 		}
+		// A response alias is safe for every row only if every active branch agrees.
+		isSeriesKey[field.key] = series && (!seen || previous)
 	}
+	keys = slices.DeleteFunc(keys, func(key string) bool { return !isSeriesKey[key] })
 	return keys
 }

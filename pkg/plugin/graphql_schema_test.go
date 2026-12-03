@@ -18,6 +18,7 @@ func TestModelSchemaProjection(t *testing.T) {
             {"name":"ModelQuery","fields":[{"name":"assets","type":{"name":"Assets"}},{"name":"series","type":{"name":"SeriesConnection"}}]},
             {"name":"Assets","fields":[{"name":"items","type":{"ofType":{"ofType":{"name":"Asset"}}}}]},
             {"name":"Asset","fields":[{"name":"primary","type":{"name":"Sensor"}},{"name":"history","type":{"name":"SeriesConnection"}}]},
+            {"name":"Valve","fields":[{"name":"relatedAsset","type":{"name":"Asset"}}]},
             {"name":"Pump","fields":[{"name":"pressure","type":{"name":"Sensor"}}]},
             {"name":"SeriesConnection","fields":[{"name":"edges","type":{"ofType":{"name":"SeriesEdge"}}}]},
             {"name":"SeriesEdge","fields":[{"name":"node","type":{"name":"Sensor"}}]},
@@ -34,15 +35,31 @@ func TestModelSchemaProjection(t *testing.T) {
 		{"{ assets { items { name p:primary { space } history { edges { node { externalId } } } p:primary { externalId } } } series { edges { node { space } } } }", "assets", []string{"p", "history"}},
 		{"fragment Picks on Pump { gauge:pressure { name } } query Read { assets { items { ...Picks ... on Asset { primary { space } } } } }", "assets", []string{"gauge", "primary"}},
 		{"{ assets { items { name } } }", "assets", nil},
+		{"{ assets @skip(if:true) {items{name}} series { edges {node { externalId }} } }", "series", []string{"_root"}},
+		{"query Q($show:Boolean=false) { ...A @include(if:$show) ... on ModelQuery @skip(if:true){assets {items{name}}} series {edges{node{space}}} } fragment A on ModelQuery {assets {items{name}}}", "series", []string{"_root"}},
+		{"{ assets { items { ... on Pump { reading:pressure { name } } ... on Valve { reading:relatedAsset { name } } primary {space} } } }", "assets", []string{"primary"}},
+		{"{ assets { items { ... on Valve { reading:relatedAsset {name} } ... on Pump { reading:pressure {name} } } } }", "assets", nil},
+		{"{ assets @skip(if:true) {items{name}} }", "", nil},
 		{"{ assets { items { name } } assets { items { primary { externalId } } } }", "assets", []string{"primary"}},
 	} {
-		root, err := firstModelField(tc.query)
+		root, err := firstModelField(tc.query, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := schema.seriesKeys(root); root.key != tc.root || !slices.Equal(got, tc.keys) {
 			t.Errorf("%s: root=%s, series=%v; want %s %v", tc.query, root.key, got, tc.root, tc.keys)
 		}
+	}
+}
+
+func TestModelSelectionDirectiveVariables(t *testing.T) {
+	const query = "query Q($skip:Boolean=false){ assets @skip(if:$skip){items{name}} series{edges{node{name}}} }"
+	root, err := firstModelField(query, map[string]any{"skip": true})
+	if err != nil || root.key != "series" {
+		t.Fatalf("root=%s err=%v", root.key, err)
+	}
+	if _, err := firstModelField(query, map[string]any{"skip": nil}); err == nil {
+		t.Fatal("explicit null fell back to variable default")
 	}
 }
 
@@ -57,7 +74,7 @@ func TestModelSelectionRejectsInvalidExpansion(t *testing.T) {
 		"{ ...A } fragment A on Query { ...B } fragment B on Query { ...A }",
 		"{" + strings.Repeat(" child {", 66) + " value " + strings.Repeat("}", 67), repeated,
 	} {
-		if _, err := firstModelField(query); err == nil {
+		if _, err := firstModelField(query, nil); err == nil {
 			t.Errorf("accepted %.80s", query)
 		}
 	}
