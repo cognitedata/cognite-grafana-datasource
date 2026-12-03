@@ -229,12 +229,17 @@ export const resolveRequestTimeZone = (timezone: string | undefined): string | u
   return timeZoneValue === 'utc' ? timeZoneValue.toUpperCase() : timeZoneValue;
 };
 
+/** Runtime fields for datapoint requests. Resolve the browser zone before sending a target to Go. */
+export const datapointRequestContext = (options: Pick<QueryOptions, 'timezone'>) => ({
+  timeZone: resolveRequestTimeZone(options.timezone),
+});
+
 export function formQueriesForTargets(
   queriesData: QueriesDataItem[],
   options: QueryOptions
 ): CDFDataQueryRequest[] {
-  const timeZone = resolveRequestTimeZone(options.timezone);
-  return queriesData.map((itemsData) => formQueryForItems(itemsData, {...options, timeZone }));
+  const context = datapointRequestContext(options);
+  return queriesData.map((itemsData) => formQueryForItems(itemsData, { ...options, ...context }));
 }
 
 export async function getLabelsForTarget(
