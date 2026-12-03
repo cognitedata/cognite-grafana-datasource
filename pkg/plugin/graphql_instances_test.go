@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"testing"
@@ -155,5 +156,52 @@ func TestGraphQLInstancesErrorAndEmptyResults(t *testing.T) {
 				t.Fatal("invalid empty table")
 			}
 		})
+	}
+}
+
+func TestModelTableFieldValues(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []any
+		kind   data.FieldType
+		want   any
+	}{
+		{"numeric text", []any{" 12.5e1 ", nil}, data.FieldTypeNullableFloat64, 125.0},
+		{"boolean text", []any{"FALSE", "True"}, data.FieldTypeNullableBool, false},
+		{"ordinary text", []any{"pump"}, data.FieldTypeNullableString, "pump"},
+		{"mixed number first", []any{json.Number("12"), "open"}, data.FieldTypeJSON, nil},
+		{"mixed string first", []any{"open", json.Number("12")}, data.FieldTypeJSON, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := modelTableField("value", len(tc.values), func(i int) any { return tc.values[i] })
+			if f.Type() != tc.kind {
+				t.Fatalf("got %s, want %s", f.Type(), tc.kind)
+			}
+			if tc.kind == data.FieldTypeJSON {
+				for i, v := range tc.values {
+					want, _ := json.Marshal(v)
+					if string(f.At(i).(json.RawMessage)) != string(want) {
+						t.Errorf("cell %d lost original value", i)
+					}
+				}
+			} else if got, _ := f.ConcreteAt(0); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestModelTableExpansionBudget(t *testing.T) {
+	wide := &orderedObj{Keys: []string{"values"}, Values: map[string]any{"values": make([]any, 1_000_001)}}
+	if _, err := modelTableFrame("items", "A", []any{wide}); err == nil {
+		t.Fatal("accepted an oversized list")
+	}
+	var sparse []any
+	for i := 0; i < 1500; i++ {
+		key := strconv.Itoa(i)
+		sparse = append(sparse, &orderedObj{Keys: []string{key}, Values: map[string]any{key: i}})
+	}
+	if _, err := modelTableFrame("items", "A", sparse); err == nil {
+		t.Fatal("accepted an oversized sparse frame")
 	}
 }
