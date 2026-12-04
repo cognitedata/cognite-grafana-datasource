@@ -41,7 +41,8 @@ type seriesDatapointRequest struct {
 }
 
 type seriesDatapointItem struct {
-	InstanceID InstanceID  `json:"instanceId"`
+	InstanceID *InstanceID `json:"instanceId,omitempty"`
+	ExternalID string      `json:"externalId,omitempty"`
 	Before     *int64      `json:"before,omitempty"`
 	TargetUnit string      `json:"targetUnit,omitempty"`
 	Fill       *seriesFill `json:"fill,omitempty"`
@@ -60,7 +61,11 @@ func planSeriesDatapoints(q backend.DataQuery, target seriesTarget, kind string)
 	if id.Space == "" || id.ExternalID == "" {
 		return nil, errors.New("Time series instance space and external ID are required")
 	}
-	plan := &seriesDatapointPlan{Path: "/timeseries/data/list", Body: seriesDatapointRequest{Items: []seriesDatapointItem{{InstanceID: *id}}}}
+	return planDatapointItem(q, target, kind, seriesDatapointItem{InstanceID: id})
+}
+
+func planDatapointItem(q backend.DataQuery, target seriesTarget, kind string, identity seriesDatapointItem) (*seriesDatapointPlan, error) {
+	plan := &seriesDatapointPlan{Path: "/timeseries/data/list", Body: seriesDatapointRequest{Items: []seriesDatapointItem{identity}}}
 	item := &plan.Body.Items[0]
 	end := q.TimeRange.To.UnixMilli()
 	if target.Latest {
@@ -73,7 +78,7 @@ func planSeriesDatapoints(q backend.DataQuery, target seriesTarget, kind string)
 	}
 	start := q.TimeRange.From.UnixMilli()
 	plan.Body.Start, plan.Body.End = &start, &end
-	if kind == "numeric" {
+	if kind == "numeric" && item.InstanceID != nil {
 		item.TargetUnit = target.Series.TargetUnit
 	}
 	if target.Aggregation == "" || target.Aggregation == "none" {
