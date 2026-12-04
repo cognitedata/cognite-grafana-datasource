@@ -87,6 +87,7 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 }
 
 type Query struct {
+	Model *modelInstancesQuery `json:"flexibleDataModellingQuery"`
 	seriesTarget
 	Label    string               `json:"label"`
 	Overlay  activityOverlayQuery `json:"cogniteActivityQuery"`
@@ -119,9 +120,21 @@ func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string
 			return backend.DataResponse{}
 		}
 	}
-	if model != nil && (model.Tab == "CogniteActivity" || model.Tab == "CogniteTimeSeries") {
+	if model != nil {
+		switch model.Tab {
+		case "Data Models":
+			if model.Model == nil || model.Model.QueryType != "instances" {
+				return backend.ErrDataResponse(backend.StatusNotImplemented, "Data Models backend execution currently supports Instances queries only")
+			}
+		case "CogniteTimeSeries", "CogniteActivity":
+		default:
+			return backend.ErrDataResponse(backend.StatusNotImplemented, "Backend querying is not supported yet")
+		}
 		if d.configErr != nil {
 			return backend.ErrDataResponse(http.StatusBadRequest, d.configErr.Error())
+		}
+		if model.Tab == "Data Models" {
+			return d.queryModelInstances(ctx, auth, q.RefID, model.Model)
 		}
 		if model.Tab == "CogniteTimeSeries" {
 			return d.querySeries(ctx, auth, q, model)
