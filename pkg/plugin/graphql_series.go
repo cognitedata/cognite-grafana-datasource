@@ -2,6 +2,9 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
+	"iter"
+	"math"
 	"strings"
 	"unicode"
 )
@@ -17,7 +20,15 @@ type modelSeriesRef struct {
 	Label            string
 }
 
-func extractModelSeries(rows []any, projection gqlSeriesProjection, tsKeys []string, label string) []modelSeriesRef {
+const maxModelLabelBytes = 8 << 20
+
+var errModelLabelBudget = errors.New("GraphQL series labels exceed the byte limit; shorten the label template or select fewer series")
+
+func extractModelSeries(rows []any, projection gqlSeriesProjection, tsKeys []string, label string) ([]modelSeriesRef, error) {
+	return extractModelSeriesWithBudget(rows, projection, tsKeys, label, maxModelLabelBytes)
+}
+
+func extractModelSeriesWithBudget(rows []any, projection gqlSeriesProjection, tsKeys []string, label string, remaining int) ([]modelSeriesRef, error) {
 	schemaFields := make(map[string]bool, len(projection.fieldKeys))
 	for _, key := range projection.fieldKeys {
 		schemaFields[key] = true
@@ -28,29 +39,38 @@ func extractModelSeries(rows []any, projection gqlSeriesProjection, tsKeys []str
 	}
 
 	var refs []modelSeriesRef
-	appendSeries := func(series, row *orderedObj, vouched, allowExternalID bool) {
+	appendLabeled := func(ref modelSeriesRef, series, row *orderedObj) error {
+		text, err := modelSeriesLabel(label, series, row, remaining)
+		if err != nil {
+			return err
+		}
+		remaining -= len(text)
+		ref.Label = text
+		refs = append(refs, ref)
+		return nil
+	}
+	appendSeries := func(series, row *orderedObj, vouched, allowExternalID bool) error {
 		if series == nil {
-			return
+			return nil
 		}
 		props := series.Values
 		externalID := stringProp(props["externalId"])
 		if externalID == "" {
-			return
+			return nil
 		}
 		if allowExternalID && props["__typename"] == "TimeSeries" {
-			refs = append(refs, modelSeriesRef{ExternalID: externalID, Label: modelSeriesLabel(label, series, row)})
-			return
+			return appendLabeled(modelSeriesRef{ExternalID: externalID}, series, row)
 		}
 		space := stringProp(props["space"])
 		kind := stringProp(props["type"])
 		if space == "" {
-			return
+			return nil
 		}
 		switch kind {
 		case "numeric", "string", "state":
 		default:
 			if props["type"] != nil || !vouched {
-				return
+				return nil
 			}
 		}
 		rawState, selected := props["stateSet"]
@@ -61,56 +81,63 @@ func extractModelSeries(rows []any, projection gqlSeriesProjection, tsKeys []str
 				stateSet = &InstanceID{s, id}
 			}
 		}
-		refs = append(refs, modelSeriesRef{Instance: &InstanceID{space, externalID}, Kind: kind,
-			StateSet: stateSet, StateSetSelected: selected, Label: modelSeriesLabel(label, series, row)})
+		return appendLabeled(modelSeriesRef{Instance: &InstanceID{space, externalID}, Kind: kind,
+			StateSet: stateSet, StateSetSelected: selected}, series, row)
 	}
 	for _, value := range rows {
 		row, ok := value.(*orderedObj)
 		if !ok {
 			continue
 		}
-		appendSeries(row, nil, projection.rowIsSeries, false)
+		if err := appendSeries(row, nil, projection.rowIsSeries, false); err != nil {
+			return nil, err
+		}
 		for _, key := range row.Keys {
-			forEachRelatedObject(row.Values[key], func(obj *orderedObj) {
-				appendSeries(obj, row, schemaFields[key], externalIDFields[key])
-			})
+			for obj := range relatedObjects(row.Values[key]) {
+				if err := appendSeries(obj, row, schemaFields[key], externalIDFields[key]); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
-	return refs
+	return refs, nil
 }
 
 // Relations may arrive as a single object, a plain list, or a GraphQL connection.
-func forEachRelatedObject(value any, visit func(*orderedObj)) {
-	var entries []any
-	var edges bool
-	switch v := value.(type) {
-	case []any:
-		entries = v
-	case *orderedObj:
-		if items, ok := v.Values["items"].([]any); ok {
-			entries = items
-		} else if list, ok := v.Values["edges"].([]any); ok {
-			entries = list
-			edges = true
-		} else {
-			visit(v)
+func relatedObjects(value any) iter.Seq[*orderedObj] {
+	return func(visit func(*orderedObj) bool) {
+		var entries []any
+		var edges bool
+		switch v := value.(type) {
+		case []any:
+			entries = v
+		case *orderedObj:
+			if items, ok := v.Values["items"].([]any); ok {
+				entries = items
+			} else if list, ok := v.Values["edges"].([]any); ok {
+				entries = list
+				edges = true
+			} else {
+				visit(v)
+				return
+			}
+		default:
 			return
 		}
-	default:
-		return
-	}
-	for _, entry := range entries {
-		obj, ok := entry.(*orderedObj)
-		if !ok {
-			continue
-		}
-		if edges {
-			obj, _ = obj.Values["node"].(*orderedObj)
-		}
-		if obj != nil {
-			visit(obj)
+		for _, entry := range entries {
+			obj, ok := entry.(*orderedObj)
+			if !ok {
+				continue
+			}
+			if edges {
+				obj, _ = obj.Values["node"].(*orderedObj)
+			}
+			if obj != nil && !visit(obj) {
+				return
+			}
 		}
 	}
+
 }
 
 // GraphQL label paths traverse objects only. A null series property may fall
@@ -130,9 +157,17 @@ func modelLabelPath(obj *orderedObj, path string) (any, bool) {
 	return value, true
 }
 
-func modelSeriesLabel(template string, series, row *orderedObj) string {
-	resolved := labelTokenRe.ReplaceAllStringFunc(template, func(token string) string {
-		path := labelTokenRe.FindStringSubmatch(token)[1]
+func modelSeriesLabel(template string, series, row *orderedObj, limit int) (string, error) {
+	b := jsTextBuffer{remaining: limit}
+	for template != "" && !b.exceeded {
+		loc := labelTokenRe.FindStringSubmatchIndex(template)
+		if loc == nil {
+			b.append(template)
+			break
+		}
+		b.append(template[:loc[0]])
+		token, path := template[loc[0]:loc[1]], template[loc[2]:loc[3]]
+		template = template[loc[1]:]
 		value, found := modelLabelPath(series, path)
 		if value == nil {
 			other, ok := modelLabelPath(row, path)
@@ -141,21 +176,48 @@ func modelSeriesLabel(template string, series, row *orderedObj) string {
 			}
 		}
 		if value == nil && path == stateLabelToken {
-			return token
+			b.append(token)
+		} else {
+			switch v := value.(type) {
+			case *orderedObj, []any:
+				writeActivityJSON(&b, v)
+			case json.Number:
+				b.append(modelNumberText(v))
+			default:
+				b.append(renderLabelToken(path, value, found))
+			}
 		}
-		if value != nil {
-			return activityCellText(value)
-		}
-		return renderLabelToken(path, value, found)
-	})
-	if strings.TrimFunc(resolved, func(r rune) bool { return r == '\uFEFF' || unicode.IsSpace(r) }) != "" {
-		return resolved
 	}
+	if b.exceeded {
+		return "", errModelLabelBudget
+	}
+	resolved := b.String()
+	if strings.TrimFunc(resolved, func(r rune) bool { return r == '\uFEFF' || unicode.IsSpace(r) }) != "" {
+		return resolved, nil
+	}
+	var fallback string
 	switch name := series.Values["name"].(type) {
 	case string:
-		return name
-	case bool, json.Number:
-		return renderLabelToken("name", name, true)
+		fallback = name
+	case json.Number:
+		fallback = modelNumberText(name)
+	case bool:
+		fallback = renderLabelToken("name", name, true)
 	}
-	return ""
+	if len(fallback) > limit {
+		return "", errModelLabelBudget
+	}
+	return fallback, nil
+}
+
+// JavaScript parses GraphQL numbers as IEEE 754 doubles before String(value).
+func modelNumberText(value json.Number) string {
+	n, _ := value.Float64()
+	if math.IsInf(n, 1) {
+		return "Infinity"
+	}
+	if math.IsInf(n, -1) {
+		return "-Infinity"
+	}
+	return renderLabelToken("", n, true)
 }

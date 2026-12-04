@@ -32,5 +32,17 @@
     "rows":[{"space":"sp","externalId":"s","type":"state","stateSet":null,"unit":null,"samples":[1]}],
     "root":false,"fields":[],"tsKeys":[],"label":"{{state}} {{unit}} {{missing}} {{samples.0}}",
     "expected":[{"instance":{"space":"sp","externalId":"s"},"kind":"state","label":"{{state}} null :missing :samples.0","stateSetSelected":true}]
+  },
+  {
+    "name":"large integer token uses the frontend number representation",
+    "rows":[{"space":"sp","externalId":"n","type":"numeric","metadata":{"sequence":9007199254740993}}],
+    "root":false,"fields":[],"tsKeys":[],"label":"{{metadata.sequence}}",
+    "expected":[{"instance":{"space":"sp","externalId":"n"},"kind":"numeric","label":"9007199254740992"}]
+  },
+  {
+    "name":"large integer name fallback",
+    "rows":[{"space":"sp","externalId":"n","type":"numeric","name":9007199254740993}],
+    "root":false,"fields":[],"tsKeys":[],"label":"",
+    "expected":[{"instance":{"space":"sp","externalId":"n"},"kind":"numeric","label":"9007199254740992"}]
   }
 ]

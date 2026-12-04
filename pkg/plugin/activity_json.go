@@ -22,7 +22,7 @@ func jsPropertyIndex(key string) uint64 {
 func activityCellText(value any) string {
 	switch value.(type) {
 	case *orderedObj, []any:
-		var b strings.Builder
+		b := jsTextBuffer{remaining: math.MaxInt}
 		writeActivityJSON(&b, value)
 		return b.String()
 	default:
@@ -30,65 +30,96 @@ func activityCellText(value any) string {
 	}
 }
 
+// A single buffer holds literals, scalar tokens and structured JSON, so nested
+// values cannot allocate an unbounded intermediate label before its size is checked.
+type jsTextBuffer struct {
+	text      strings.Builder
+	remaining int
+	exceeded  bool
+}
+
+func (b *jsTextBuffer) String() string { return b.text.String() }
+func (b *jsTextBuffer) append(s string) {
+	if b.exceeded || len(s) > b.remaining {
+		b.exceeded = true
+		return
+	}
+	b.remaining -= len(s)
+	b.text.WriteString(s)
+}
+
 // Write the JSON.stringify representation of values returned by decodeOrderedJSON.
-func writeActivityJSON(b *strings.Builder, value any) {
+func writeActivityJSON(b *jsTextBuffer, value any) {
 	switch v := value.(type) {
 	case *orderedObj:
+		if len(v.Keys) > b.remaining/4 {
+			b.exceeded = true
+			return
+		}
 		keys := slices.Clone(v.Keys)
 		slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(jsPropertyIndex(a), jsPropertyIndex(b)) })
-		b.WriteByte('{')
+		b.append("{")
 		for i, k := range keys {
+			if b.exceeded {
+				return
+			}
 			if i > 0 {
-				b.WriteByte(',')
+				b.append(",")
 			}
 			writeActivityJSON(b, k)
-			b.WriteByte(':')
+			b.append(":")
 			writeActivityJSON(b, v.Values[k])
 		}
-		b.WriteByte('}')
+		b.append("}")
 	case []any:
-		b.WriteByte('[')
+		b.append("[")
 		for i, elem := range v {
+			if b.exceeded {
+				return
+			}
 			if i > 0 {
-				b.WriteByte(',')
+				b.append(",")
 			}
 			writeActivityJSON(b, elem)
 		}
-		b.WriteByte(']')
+		b.append("]")
 	case string:
-		b.WriteByte('"')
+		b.append("\"")
 		for _, r := range v {
+			if b.exceeded {
+				return
+			}
 			switch r {
 			case '"', '\\':
-				b.WriteByte('\\')
-				b.WriteRune(r)
+				b.append("\\")
+				b.append(string(r))
 			case '\b':
-				b.WriteString(`\b`)
+				b.append(`\b`)
 			case '\f':
-				b.WriteString(`\f`)
+				b.append(`\f`)
 			case '\n':
-				b.WriteString(`\n`)
+				b.append(`\n`)
 			case '\r':
-				b.WriteString(`\r`)
+				b.append(`\r`)
 			case '\t':
-				b.WriteString(`\t`)
+				b.append(`\t`)
 			default:
 				if r < 0x20 {
-					fmt.Fprintf(b, `\u%04x`, r)
+					b.append(fmt.Sprintf(`\u%04x`, r))
 				} else {
-					b.WriteRune(r)
+					b.append(string(r))
 				}
 			}
 		}
-		b.WriteByte('"')
+		b.append("\"")
 	case json.Number:
 		n, _ := v.Float64()
 		if math.IsInf(n, 0) {
-			b.WriteString("null")
+			b.append("null")
 		} else {
-			b.WriteString(renderLabelToken("", n, true))
+			b.append(renderLabelToken("", n, true))
 		}
 	default:
-		b.WriteString(renderLabelToken("", value, true))
+		b.append(renderLabelToken("", value, true))
 	}
 }
