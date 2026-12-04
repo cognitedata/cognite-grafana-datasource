@@ -1,0 +1,48 @@
+[
+  {
+    "name": "root and repeated nested references keep their parent labels",
+    "rows": [
+      {"space":"sp","externalId":"p","name":"Pressure","type":"numeric","area":"A","related":{"items":[{"space":"sp","externalId":"t","name":"Temp"},{"space":"sp","externalId":"t","name":"Temp"}]}},
+      {"name":"Pump","area":"B","related":{"edges":[{},{"node":{"space":"sp","externalId":"t","name":null}}]}}
+    ],
+    "root":true,"fields":["related"],"tsKeys":[],"label":"{{name}} / {{area}}",
+    "expected":[
+      {"instance":{"space":"sp","externalId":"p"},"kind":"numeric","label":"Pressure / A"},
+      {"instance":{"space":"sp","externalId":"t"},"label":"Temp / A"},
+      {"instance":{"space":"sp","externalId":"t"},"label":"Temp / A"},
+      {"instance":{"space":"sp","externalId":"t"},"label":"Pump / B"}
+    ]
+  },
+  {
+    "name":"typed, untyped and external-ID relations",
+    "rows":[{"direct":{"space":"sp","externalId":"s","name":"Switch","type":"state","stateSet":{"space":"sp","externalId":"states"}},
+             "list":[null,{"space":"sp","externalId":"log","type":"string","name":"Log"},{"space":"sp","externalId":"invalid","type":"other"},{"space":"sp","externalId":"empty","type":""}],
+             "series":{"__typename":"TimeSeries","externalId":"flow","name":"Flow"},
+             "asset":{"__typename":"Asset","externalId":"asset"},
+             "ignored":{"space":"sp","externalId":"not-projected"}}],
+    "root":false,"fields":["list"],"tsKeys":["series","asset"],"label":"",
+    "expected":[
+      {"instance":{"space":"sp","externalId":"s"},"kind":"state","label":"Switch","stateSet":{"space":"sp","externalId":"states"},"stateSetSelected":true},
+      {"instance":{"space":"sp","externalId":"log"},"kind":"string","label":"Log"},
+      {"externalId":"flow","label":"Flow"}
+    ]
+  },
+  {
+    "name":"null state set and deferred state token",
+    "rows":[{"space":"sp","externalId":"s","type":"state","stateSet":null,"unit":null,"samples":[1]}],
+    "root":false,"fields":[],"tsKeys":[],"label":"{{state}} {{unit}} {{missing}} {{samples.0}}",
+    "expected":[{"instance":{"space":"sp","externalId":"s"},"kind":"state","label":"{{state}} null :missing :samples.0","stateSetSelected":true}]
+  },
+  {
+    "name":"large integer token uses the frontend number representation",
+    "rows":[{"space":"sp","externalId":"n","type":"numeric","metadata":{"sequence":9007199254740993}}],
+    "root":false,"fields":[],"tsKeys":[],"label":"{{metadata.sequence}}",
+    "expected":[{"instance":{"space":"sp","externalId":"n"},"kind":"numeric","label":"9007199254740992"}]
+  },
+  {
+    "name":"large integer name fallback",
+    "rows":[{"space":"sp","externalId":"n","type":"numeric","name":9007199254740993}],
+    "root":false,"fields":[],"tsKeys":[],"label":"",
+    "expected":[{"instance":{"space":"sp","externalId":"n"},"kind":"numeric","label":"9007199254740992"}]
+  }
+]
