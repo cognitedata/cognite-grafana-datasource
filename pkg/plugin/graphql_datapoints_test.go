@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -42,7 +43,7 @@ func TestGraphQLSeriesKeepsSuccessfulSiblings(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := resp.Responses["A"]
-	if result.Error != nil || len(result.Frames) != 3 {
+	if result.Error == nil || result.Status != http.StatusForbidden || len(result.Frames) != 3 {
 		t.Fatalf("frames=%v error=%v", result.Frames, result.Error)
 	}
 	for i, want := range []string{"first", "last"} {
@@ -54,5 +55,62 @@ func TestGraphQLSeriesKeepsSuccessfulSiblings(t *testing.T) {
 	meta := result.Frames[0].Meta
 	if meta == nil || len(meta.Notices) != 2 || !strings.Contains(meta.Notices[0].Text, "skip") || !strings.Contains(meta.Notices[1].Text, "broken") {
 		t.Fatalf("unexpected notices: %+v", meta)
+	}
+}
+func TestGraphQLSeriesFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, keys, selection, rows string
+		frames                      int
+	}{
+		{"all datapoints forbidden", "other", "space externalId type", `{"space":"s","externalId":"a","type":"numeric"}`, 1},
+		{"ambiguous root with forbidden schema", "_root", "space externalId _root:series{space externalId}", `{"space":"s","externalId":"asset","_root":{"space":"s","externalId":"series"}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/graphql") {
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+						return
+					}
+					if strings.Contains(body["query"], "__schema") {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					w.Write([]byte(`{"data":{"list":{"items":[` + tc.rows + `]}}}`))
+					return
+				}
+				if tc.keys == "_root" || !strings.HasSuffix(r.URL.Path, "/timeseries/data/list") {
+					t.Errorf("unexpected request: %s", r.URL.Path)
+				}
+				w.WriteHeader(http.StatusForbidden)
+			})
+			target := &Query{Model: &modelQuery{View: View{Space: "s", ExternalID: "m", Version: "1"}, Query: "{list{items{" + tc.selection + "}}}", SchemaKeys: []string{tc.keys}}}
+			result := ds.queryDataModel(context.Background(), "Bearer alice", backend.DataQuery{RefID: "A"}, target)
+			if result.Error == nil || result.Status != http.StatusForbidden || len(result.Frames) != tc.frames {
+				t.Fatalf("status=%v frames=%d error=%v", result.Status, len(result.Frames), result.Error)
+			}
+		})
+	}
+}
+
+func TestGraphQLSeriesMetadataCacheIgnoresRowOrder(t *testing.T) {
+	var requests atomic.Int32
+	ds := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Write([]byte(`{"items":[]}`))
+	})
+	a, b := InstanceID{"space", "a"}, InstanceID{"space", "b"}
+	for _, ids := range [][]*InstanceID{{&b, &a}, {&a, &b}} {
+		refs := []modelSeriesRef{{Instance: ids[0]}, {Instance: ids[1]}}
+		if err := ds.resolveModelKinds(context.Background(), "Bearer alice", refs, "string"); err != nil {
+			t.Fatal(err)
+		}
+		if refs[0].Instance != ids[0] || refs[1].Instance != ids[1] {
+			t.Fatal("series order changed")
+		}
+	}
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("got %d metadata requests, want one", n)
 	}
 }

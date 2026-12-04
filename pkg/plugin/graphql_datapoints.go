@@ -38,6 +38,14 @@ func (d *Datasource) queryGraphQLSeries(ctx context.Context, auth string, q back
 	if len(model.SchemaKeys) == 0 || projection.rowIsSeries {
 		if schema, err := d.fetchModelSchema(ctx, auth, model.View); err == nil {
 			projection = schema.projectSeries(root)
+		} else if projection.rowIsSeries {
+			for _, raw := range rows {
+				if row, ok := raw.(*orderedObj); ok {
+					if _, ambiguous := row.Values["_root"]; ambiguous {
+						return errorResponse(err)
+					}
+				}
+			}
 		}
 	}
 	if ctx.Err() != nil {
@@ -75,8 +83,12 @@ func (d *Datasource) queryGraphQLSeries(ctx context.Context, auth string, q back
 	if err != nil {
 		return errorResponse(err)
 	}
+	var response backend.DataResponse
 	for i, result := range children {
 		if result.err != nil {
+			if response.Error == nil {
+				response = errorResponse(result.err)
+			}
 			ref := kept[i]
 			identity := ref.ExternalID
 			if ref.Instance != nil {
@@ -87,7 +99,8 @@ func (d *Datasource) queryGraphQLSeries(ctx context.Context, auth string, q back
 		}
 		frames = append(frames, result.frames...)
 	}
-	return backend.DataResponse{Frames: attachWarningsToFrames(q.RefID, frames, warnings)}
+	response.Frames = attachWarningsToFrames(q.RefID, frames, warnings)
+	return response
 }
 
 func (d *Datasource) fetchModelSeriesFrames(ctx context.Context, auth string, q backend.DataQuery, target seriesTarget, ref modelSeriesRef) (data.Frames, error) {
@@ -127,6 +140,9 @@ func (d *Datasource) resolveModelKinds(ctx context.Context, auth string, refs []
 			seen[*ref.Instance] = true
 		}
 	}
+	slices.SortFunc(ids, func(a, b InstanceID) int {
+		return cmp.Or(strings.Compare(a.Space, b.Space), strings.Compare(a.ExternalID, b.ExternalID))
+	})
 	instances, err := cdf.BatchDo(ctx, ids, 1000, 4, func(ctx context.Context, batch []InstanceID) ([]dmsInstance, error) {
 		raw, err := json.Marshal(batch)
 		if err != nil {
