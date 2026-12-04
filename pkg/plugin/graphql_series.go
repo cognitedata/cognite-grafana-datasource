@@ -166,6 +166,9 @@ func modelSeriesLabel(template string, series, row *orderedObj, limit int) (stri
 			break
 		}
 		b.append(template[:loc[0]])
+		if b.exceeded {
+			return "", errModelLabelBudget
+		}
 		token, path := template[loc[0]:loc[1]], template[loc[2]:loc[3]]
 		template = template[loc[1]:]
 		value, found := modelLabelPath(series, path)
