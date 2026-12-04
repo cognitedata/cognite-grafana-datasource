@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/cognitedata/cognite-grafana-datasource/pkg/cdf"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -87,7 +88,7 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 }
 
 type Query struct {
-	Model *modelInstancesQuery `json:"flexibleDataModellingQuery"`
+	Model *modelQuery `json:"flexibleDataModellingQuery"`
 	seriesTarget
 	Label    string               `json:"label"`
 	Overlay  activityOverlayQuery `json:"cogniteActivityQuery"`
@@ -123,8 +124,8 @@ func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string
 	if model != nil {
 		switch model.Tab {
 		case "Data Models":
-			if model.Model == nil || model.Model.QueryType != "instances" {
-				return backend.ErrDataResponse(backend.StatusNotImplemented, "Data Models backend execution currently supports Instances queries only")
+			if model.Model == nil || !slices.Contains([]string{"", "instances", "numeric", "state", "string"}, model.Model.QueryType) {
+				return backend.ErrDataResponse(backend.StatusNotImplemented, "Unsupported Data Models query mode")
 			}
 		case "CogniteTimeSeries", "CogniteActivity":
 		default:
@@ -134,7 +135,7 @@ func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string
 			return backend.ErrDataResponse(http.StatusBadRequest, d.configErr.Error())
 		}
 		if model.Tab == "Data Models" {
-			return d.queryModelInstances(ctx, auth, q.RefID, model.Model)
+			return d.queryDataModel(ctx, auth, q, model)
 		}
 		if model.Tab == "CogniteTimeSeries" {
 			return d.querySeries(ctx, auth, q, model)
