@@ -121,7 +121,7 @@ func TestGraphQLInstancesQueryBoundary(t *testing.T) {
 		mode, query string
 		status      backend.Status
 	}{
-		{"numeric", "{ a }", 501}, {"", "{ a }", 501}, {"string", "{ a }", 501}, {"state", "{ a }", 501},
+		{"other", "{ a }", 501}, {"numeric", "mutation { edit }", 400},
 		{"instances", "mutation { edit }", 400}, {"instances", "query A { a } query B { b }", 400},
 	} {
 		raw, err := json.Marshal(map[string]any{"tab": "Data Models", "flexibleDataModellingQuery": map[string]string{"space": "s", "externalId": "dm", "version": "1", "graphQlQuery": tc.query, "queryType": tc.mode}})

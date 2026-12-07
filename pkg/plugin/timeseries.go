@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/cognitedata/cognite-grafana-datasource/pkg/cdf"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
@@ -83,28 +84,9 @@ func (d *Datasource) querySeries(ctx context.Context, auth string, q backend.Dat
 		warnings = append(warnings, "Couldn't build the labels: "+labelErr.Error())
 	}
 	warnings = appendUniqueWarning(warnings, plan.Warning)
-	opts := datapointFrameOptions{
-		Warnings: warnings, Label: label, Kind: kind, States: states,
-		Aggregate: model.Aggregation, Granularity: plan.Body.Granularity,
-		Latest: model.Latest, Limit: plan.Body.Limit,
-		StartMS: q.TimeRange.From.UnixMilli(), EndMS: q.TimeRange.To.UnixMilli(),
-	}
-	var frames data.Frames
-	for _, item := range result.Items {
-		if label == "" {
-			opts.Label = item.ExternalID
-			if opts.Label == "" {
-				opts.Label = strconv.FormatInt(item.ID, 10)
-			}
-			if len(plan.Body.Aggregates) > 0 {
-				opts.Label = plan.Body.Aggregates[0] + " " + opts.Label
-			}
-		}
-		series, err := buildDatapointFrames(q.RefID, item.Datapoints, opts)
-		if err != nil {
-			return errorResponse(err)
-		}
-		frames = append(frames, series...)
+	frames, err := seriesResultFrames(q, model.seriesTarget, plan, result, label, kind, states, warnings)
+	if err != nil {
+		return errorResponse(err)
 	}
 	if len(result.Items) > 0 {
 		warnings = nil
@@ -150,4 +132,31 @@ func (d *Datasource) seriesDisplayName(ctx context.Context, auth string, model *
 		names = def.PropertyNames
 	}
 	return interpolateCogniteTimeSeriesInstanceLabel(model.Label, props, names), nil
+}
+
+func seriesResultFrames(q backend.DataQuery, target seriesTarget, plan *seriesDatapointPlan, result cdf.DatapointsResponse, label, kind string, states []StateSetEntry, warnings []string) (data.Frames, error) {
+	opts := datapointFrameOptions{
+		Warnings: warnings, Label: label, Kind: kind, States: states,
+		Aggregate: target.Aggregation, Granularity: plan.Body.Granularity,
+		Latest: target.Latest, Limit: plan.Body.Limit,
+		StartMS: q.TimeRange.From.UnixMilli(), EndMS: q.TimeRange.To.UnixMilli(),
+	}
+	var frames data.Frames
+	for _, item := range result.Items {
+		if label == "" {
+			opts.Label = item.ExternalID
+			if opts.Label == "" {
+				opts.Label = strconv.FormatInt(item.ID, 10)
+			}
+			if len(plan.Body.Aggregates) > 0 {
+				opts.Label = plan.Body.Aggregates[0] + " " + opts.Label
+			}
+		}
+		series, err := buildDatapointFrames(q.RefID, item.Datapoints, opts)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, series...)
+	}
+	return frames, nil
 }

@@ -41,7 +41,8 @@ type seriesDatapointRequest struct {
 }
 
 type seriesDatapointItem struct {
-	InstanceID InstanceID  `json:"instanceId"`
+	InstanceID *InstanceID `json:"instanceId,omitempty"`
+	ExternalID string      `json:"externalId,omitempty"`
 	Before     *int64      `json:"before,omitempty"`
 	TargetUnit string      `json:"targetUnit,omitempty"`
 	Fill       *seriesFill `json:"fill,omitempty"`
@@ -60,7 +61,26 @@ func planSeriesDatapoints(q backend.DataQuery, target seriesTarget, kind string)
 	if id.Space == "" || id.ExternalID == "" {
 		return nil, errors.New("Time series instance space and external ID are required")
 	}
-	plan := &seriesDatapointPlan{Path: "/timeseries/data/list", Body: seriesDatapointRequest{Items: []seriesDatapointItem{{InstanceID: *id}}}}
+	plan, err := planDatapoints(q, target, kind)
+	if err != nil {
+		return nil, err
+	}
+	return plan.forSeries(id, ""), nil
+}
+
+// Bind a fresh request item so concurrent series can share the query plan.
+func (plan seriesDatapointPlan) forSeries(id *InstanceID, externalID string) *seriesDatapointPlan {
+	item := plan.Body.Items[0]
+	item.InstanceID, item.ExternalID = id, externalID
+	if id == nil {
+		item.TargetUnit = ""
+	}
+	plan.Body.Items = []seriesDatapointItem{item}
+	return &plan
+}
+
+func planDatapoints(q backend.DataQuery, target seriesTarget, kind string) (*seriesDatapointPlan, error) {
+	plan := &seriesDatapointPlan{Path: "/timeseries/data/list", Body: seriesDatapointRequest{Items: []seriesDatapointItem{{}}}}
 	item := &plan.Body.Items[0]
 	end := q.TimeRange.To.UnixMilli()
 	if target.Latest {

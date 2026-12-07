@@ -13,13 +13,17 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 )
 
-type modelInstancesQuery struct {
+type modelQuery struct {
 	View
-	QueryType string `json:"queryType"`
-	Query     string `json:"graphQlQuery"`
+	TSKeys     []string `json:"tsKeys"`
+	SchemaKeys []string `json:"schemaTsKeys"`
+	Label      string   `json:"label"`
+	QueryType  string   `json:"queryType"`
+	Query      string   `json:"graphQlQuery"`
 }
 
-func (d *Datasource) queryModelInstances(ctx context.Context, auth, refID string, model *modelInstancesQuery) backend.DataResponse {
+func (d *Datasource) queryDataModel(ctx context.Context, auth string, q backend.DataQuery, target *Query) backend.DataResponse {
+	model := target.Model
 	if strings.TrimSpace(model.Query) == "" {
 		return backend.DataResponse{}
 	}
@@ -64,11 +68,14 @@ func (d *Datasource) queryModelInstances(ctx context.Context, auth, refID string
 	}
 	for _, name := range []string{"items", "edges"} {
 		if rows, ok := obj.Values[name].([]any); ok {
-			frame, err := modelTableFrame(name, refID, rows)
+			frame, err := modelTableFrame(name, q.RefID, rows)
 			if err != nil {
 				return backend.ErrDataResponse(http.StatusRequestEntityTooLarge, err.Error())
 			}
-			return backend.DataResponse{Frames: data.Frames{frame}}
+			if model.QueryType == "instances" || len(rows) == 0 {
+				return backend.DataResponse{Frames: data.Frames{frame}}
+			}
+			return d.queryGraphQLSeries(ctx, auth, q, target, root, name, rows, frame)
 		}
 	}
 	return backend.DataResponse{}
