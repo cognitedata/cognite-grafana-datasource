@@ -53,6 +53,9 @@ func (d *Datasource) CallResource(ctx context.Context, req *backend.CallResource
 		})
 	}
 
+	if path == "variables/query" {
+		return d.queryGraphQLVariable(ctx, req, sender)
+	}
 	if path != "graphql/dml" {
 		return sendJSONResource(sender, http.StatusNotFound, map[string]string{"message": "Unknown resource path"})
 	}
