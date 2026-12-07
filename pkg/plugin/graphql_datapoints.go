@@ -72,12 +72,22 @@ func (d *Datasource) queryGraphQLSeries(ctx context.Context, auth string, q back
 	if len(skipped) > 0 {
 		warnings = append(warnings, modelSkippedWarning(skipped, selected))
 	}
+	if len(kept) == 0 {
+		return backend.DataResponse{Frames: attachWarningsToFrames(q.RefID, frames, warnings)}
+	}
+	plan, err := planDatapoints(q, target.seriesTarget, selected)
+	if err != nil {
+		response := backend.ErrDataResponse(http.StatusBadRequest, err.Error())
+		response.Frames = attachWarningsToFrames(q.RefID, frames, warnings)
+		return response
+	}
 	type child struct {
 		frames data.Frames
 		err    error
 	}
 	children, err := cdf.BatchDo(ctx, kept, 1, 5, func(ctx context.Context, batch []modelSeriesRef) ([]child, error) {
-		frames, err := d.fetchModelSeriesFrames(ctx, auth, q, target.seriesTarget, batch[0])
+		ref := batch[0]
+		frames, err := d.fetchModelSeriesFrames(ctx, auth, q, target.seriesTarget, ref, plan.forSeries(ref.Instance, ref.ExternalID))
 		return []child{{frames, err}}, ctx.Err()
 	})
 	if err != nil {
@@ -86,15 +96,16 @@ func (d *Datasource) queryGraphQLSeries(ctx context.Context, auth string, q back
 	var response backend.DataResponse
 	for i, result := range children {
 		if result.err != nil {
+			failure := errorResponse(result.err)
 			if response.Error == nil {
-				response = errorResponse(result.err)
+				response = failure
 			}
 			ref := kept[i]
 			identity := ref.ExternalID
 			if ref.Instance != nil {
 				identity = ref.Instance.Space + ":" + ref.Instance.ExternalID
 			}
-			warnings = appendUniqueWarning(warnings, fmt.Sprintf("Couldn't load %s: %s", cmp.Or(ref.Label, identity), result.err))
+			warnings = appendUniqueWarning(warnings, fmt.Sprintf("Couldn't load %s: %s", cmp.Or(ref.Label, identity), failure.Error))
 			continue
 		}
 		frames = append(frames, result.frames...)
@@ -103,17 +114,14 @@ func (d *Datasource) queryGraphQLSeries(ctx context.Context, auth string, q back
 	return response
 }
 
-func (d *Datasource) fetchModelSeriesFrames(ctx context.Context, auth string, q backend.DataQuery, target seriesTarget, ref modelSeriesRef) (data.Frames, error) {
-	plan, err := planDatapointItem(q, target, ref.Kind, seriesDatapointItem{InstanceID: ref.Instance, ExternalID: ref.ExternalID})
-	if err != nil {
-		return nil, err
-	}
+func (d *Datasource) fetchModelSeriesFrames(ctx context.Context, auth string, q backend.DataQuery, target seriesTarget, ref modelSeriesRef, plan *seriesDatapointPlan) (data.Frames, error) {
+	var err error
 	var warnings []string
 	var states []StateSetEntry
 	if ref.Kind == "state" && ref.StateSet != nil {
 		states, err = d.getStateSet(ctx, auth, *ref.StateSet)
 		if err != nil {
-			warnings = append(warnings, "Couldn't read the state set: "+err.Error())
+			warnings = append(warnings, "Couldn't read the state set: "+errorResponse(err).Error.Error())
 		}
 	}
 	result, err := d.client.Datapoints(ctx, auth, plan.Path, plan.Body)

@@ -61,11 +61,26 @@ func planSeriesDatapoints(q backend.DataQuery, target seriesTarget, kind string)
 	if id.Space == "" || id.ExternalID == "" {
 		return nil, errors.New("Time series instance space and external ID are required")
 	}
-	return planDatapointItem(q, target, kind, seriesDatapointItem{InstanceID: id})
+	plan, err := planDatapoints(q, target, kind)
+	if err != nil {
+		return nil, err
+	}
+	return plan.forSeries(id, ""), nil
 }
 
-func planDatapointItem(q backend.DataQuery, target seriesTarget, kind string, identity seriesDatapointItem) (*seriesDatapointPlan, error) {
-	plan := &seriesDatapointPlan{Path: "/timeseries/data/list", Body: seriesDatapointRequest{Items: []seriesDatapointItem{identity}}}
+// Bind a fresh request item so concurrent series can share the query plan.
+func (plan seriesDatapointPlan) forSeries(id *InstanceID, externalID string) *seriesDatapointPlan {
+	item := plan.Body.Items[0]
+	item.InstanceID, item.ExternalID = id, externalID
+	if id == nil {
+		item.TargetUnit = ""
+	}
+	plan.Body.Items = []seriesDatapointItem{item}
+	return &plan
+}
+
+func planDatapoints(q backend.DataQuery, target seriesTarget, kind string) (*seriesDatapointPlan, error) {
+	plan := &seriesDatapointPlan{Path: "/timeseries/data/list", Body: seriesDatapointRequest{Items: []seriesDatapointItem{{}}}}
 	item := &plan.Body.Items[0]
 	end := q.TimeRange.To.UnixMilli()
 	if target.Latest {
@@ -78,7 +93,7 @@ func planDatapointItem(q backend.DataQuery, target seriesTarget, kind string, id
 	}
 	start := q.TimeRange.From.UnixMilli()
 	plan.Body.Start, plan.Body.End = &start, &end
-	if kind == "numeric" && item.InstanceID != nil {
+	if kind == "numeric" {
 		item.TargetUnit = target.Series.TargetUnit
 	}
 	if target.Aggregation == "" || target.Aggregation == "none" {

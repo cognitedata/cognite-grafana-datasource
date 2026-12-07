@@ -114,3 +114,52 @@ func TestGraphQLSeriesMetadataCacheIgnoresRowOrder(t *testing.T) {
 		t.Fatalf("got %d metadata requests, want one", n)
 	}
 }
+
+func TestGraphQLSeriesPlanningAndTransportErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, agg, zone string
+		status          int
+		message         string
+		notices         int
+	}{
+		{"invalid aggregate", "average", "UTC", 400, "Average is not available for string time series", 1},
+		{"unresolved zone", "count", "browser", 400, "Resolve the browser time zone", 1},
+		{"transport failure", "count", "UTC", 502, "CDF request failed; check cluster connectivity and TLS configuration", 3},
+		{"invalid timestamp", "none", "UTC", 500, "Internal data source error", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/graphql") {
+					w.Write([]byte(`{"data":{"list":{"items":[{"space":"s","externalId":"one","type":"string"},{"space":"s","externalId":"two","type":"string"},{"space":"s","externalId":"other","type":"numeric"}]}}}`))
+					return
+				}
+				if tc.status == 400 || !strings.HasSuffix(r.URL.Path, "/timeseries/data/list") {
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+				if tc.status == 502 {
+					panic(http.ErrAbortHandler)
+				}
+				w.Write([]byte(`{"items":[{"datapoints":[{"timestamp":"private-detail","value":"hello"}]}]}`))
+			})
+			target := &Query{seriesTarget: seriesTarget{Aggregation: tc.agg, TimeZone: tc.zone}, Model: &modelQuery{View: View{Space: "s", ExternalID: "m", Version: "1"}, Query: "{list{items{space externalId type}}}", SchemaKeys: []string{"other"}, QueryType: "string", Label: "{{externalId}}"}}
+			result := ds.queryDataModel(context.Background(), "Bearer alice", backend.DataQuery{RefID: "A"}, target)
+			if int(result.Status) != tc.status || result.Error == nil || !strings.Contains(result.Error.Error(), tc.message) || len(result.Frames) != 1 {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+			meta := result.Frames[0].Meta
+			if meta == nil || len(meta.Notices) != tc.notices || !strings.Contains(meta.Notices[0].Text, "Skipped 1") {
+				t.Fatalf("unexpected notices: %+v", meta)
+			}
+			if tc.status >= 500 {
+				if result.Error.Error() != tc.message {
+					t.Fatalf("unexpected transport error %q", result.Error)
+				}
+				for i, name := range []string{"one", "two"} {
+					if got := meta.Notices[i+1].Text; got != "Couldn't load "+name+": "+tc.message {
+						t.Errorf("unexpected transport notice %q", got)
+					}
+				}
+			}
+		})
+	}
+}
