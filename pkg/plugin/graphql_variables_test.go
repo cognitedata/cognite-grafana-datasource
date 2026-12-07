@@ -18,6 +18,8 @@ func TestVariableOptions(t *testing.T) {
 		{"edge scalar and fallback", `{"empty":null,"list":{"edges":[{},{"node":{"n":false,"meta":{"label":"Off"}}},{"node":{"id":0}},{"node":{"n":[1],"id":123}}]}}`, "n", "meta.label", []variableOption{{"Off", "false"}, {"0", "0"}}},
 		{"first populated root", `{"summary":{},"list":{"items":[{"name":"ignored"}]}}`, "name", "", []variableOption{}},
 		{"unique nested ref", `{"list":[{"asset":{"space":" s ","externalId":"a<&"}},{"asset":{"space":"s","externalId":"b"},"unit":{"space":"s","externalId":"u"}}]}`, "__instanceId", "", []variableOption{{`{"space":"s","externalId":"a<&"}`, `{"space":"s","externalId":"a<&"}`}}},
+		{"trim instance reference", `{"list":[{"space":"\ufeffs","externalId":"\ufeffpump-1\ufeff"},{"space":"s","externalId":"\ufeff"},{"space":"\ufeff","externalId":"a"}]}`, "__instanceId", "", []variableOption{{`{"space":"s","externalId":"pump-1"}`, `{"space":"s","externalId":"pump-1"}`}}},
+		{"nested value and missing path", `{"list":[{"meta":{"v":false,"label":"Off"}},{"id":3}]}`, "meta.v", "meta.label", []variableOption{{"Off", "false"}, {"3", "3"}}},
 		{"explicit relation", `{"list":{"items":[{"asset":{"space":"s","externalId":"asset:1"},"name":"Pump"}]}}`, "asset", "name", []variableOption{{"Pump", `{"space":"s","externalId":"asset:1"}`}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

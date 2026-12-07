@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
@@ -72,6 +73,8 @@ func graphQLVariableOptions(data any, field, display string) []variableOption {
 	if !ok {
 		return options
 	}
+	fieldPath := strings.Split(field, ".")
+	displayPath := strings.Split(display, ".")
 	for _, key := range root.Keys {
 		value := root.Values[key]
 		if value == nil {
@@ -86,11 +89,11 @@ func graphQLVariableOptions(data any, field, display string) []variableOption {
 			}
 		}
 		for row := range relatedObjects(value) {
-			result := variableValue(row, field)
+			result := variableValue(row, fieldPath)
 			if result != "" {
 				var text string
 				if display != "" {
-					v, _ := modelLabelPath(row, display)
+					v, _ := modelLabelPath(row, displayPath)
 					text = variableScalar(v)
 				}
 				options = append(options, variableOption{cmp.Or(text, result), result})
@@ -101,8 +104,8 @@ func graphQLVariableOptions(data any, field, display string) []variableOption {
 	return options
 }
 
-func variableValue(row *orderedObj, field string) string {
-	if field == "__instanceId" {
+func variableValue(row *orderedObj, field []string) string {
+	if len(field) == 1 && field[0] == "__instanceId" {
 		return variableRef(row)
 	}
 	selected, _ := modelLabelPath(row, field)
@@ -129,10 +132,15 @@ func variableScalar(value any) string {
 	}
 }
 
+// ECMAScript trim includes BOM and excludes the Unicode NEXT LINE character.
+func trimInstanceRefPart(value string) string {
+	return strings.TrimFunc(value, func(r rune) bool { return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) })
+}
+
 func variableRef(row *orderedObj) string {
 	own := func(obj *orderedObj) *orderedObj {
-		space := strings.TrimSpace(stringProp(obj.Values["space"]))
-		id := strings.TrimSpace(stringProp(obj.Values["externalId"]))
+		space := trimInstanceRefPart(stringProp(obj.Values["space"]))
+		id := trimInstanceRefPart(stringProp(obj.Values["externalId"]))
 		if space == "" || id == "" {
 			return nil
 		}
