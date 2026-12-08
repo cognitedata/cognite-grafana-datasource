@@ -142,9 +142,9 @@ func relatedObjects(value any) iter.Seq[*orderedObj] {
 
 // GraphQL label paths traverse objects only. A null series property may fall
 // back to its parent row, while an unresolved state token survives for framing.
-func modelLabelPath(obj *orderedObj, path string) (any, bool) {
+func modelLabelPath(obj *orderedObj, parts []string) (any, bool) {
 	var value any = obj
-	for _, part := range strings.Split(path, ".") {
+	for _, part := range parts {
 		node, ok := value.(*orderedObj)
 		if !ok || node == nil {
 			return nil, false
@@ -171,9 +171,10 @@ func modelSeriesLabel(template string, series, row *orderedObj, limit int) (stri
 		}
 		token, path := template[loc[0]:loc[1]], template[loc[2]:loc[3]]
 		template = template[loc[1]:]
-		value, found := modelLabelPath(series, path)
+		parts := strings.Split(path, ".")
+		value, found := modelLabelPath(series, parts)
 		if value == nil {
-			other, ok := modelLabelPath(row, path)
+			other, ok := modelLabelPath(row, parts)
 			if other != nil || !found {
 				value, found = other, ok
 			}
