@@ -40,8 +40,7 @@ func recordsWindow(rq *recordsQueryPayload, dashboard recordTimeWindow, stream r
 		ctx := TimeExpressionContext{StartTime: &dashboard.Gte, EndTime: &dashboard.Lte, Now: &now}
 		from, to := "{{startTime}}", "{{endTime}}"
 		if limit > 0 {
-			limitMS := int64(limit)
-			ctx.MaxFilteringIntervalMs = &limitMS
+			ctx.MaxFilteringIntervalMs = &limit
 			from = "{{endTime}} - {{maxFilteringInterval}}"
 		}
 		if rq.TimeFilterFrom != nil {

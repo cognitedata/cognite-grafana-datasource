@@ -11,7 +11,7 @@ func TestTimeExpressionGrammar(t *testing.T) {
 	day := 24 * hour
 	end := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC).UnixMilli()
 	start := end - 6*hour
-	sevenDays := 7 * day
+	sevenDays := float64(7 * day)
 	ctx := TimeExpressionContext{
 		StartTime:              &start,
 		EndTime:                &end,
@@ -30,7 +30,7 @@ func TestTimeExpressionGrammar(t *testing.T) {
 	}
 
 	r := evaluateTimeExpression("{{endTime}} - 2 * {{maxFilteringInterval}}", ctx)
-	if !r.OK || r.MS != end-2*sevenDays {
+	if !r.OK || r.MS != end-2*int64(sevenDays) {
 		t.Fatalf("stacked window = %+v", r)
 	}
 	if r := evaluateTimeExpression("1d + {{startTime}}", ctx); !r.OK || r.MS != start+day {

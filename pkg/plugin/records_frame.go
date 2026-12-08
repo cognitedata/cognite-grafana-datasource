@@ -85,6 +85,9 @@ func recordsListFrame(items []json.RawMessage, typing json.RawMessage, rq *recor
 	if len(columns) > 2_000_000/max(1, len(rows)) || len(columns) > 10000 {
 		return nil, errRecordFrameSize
 	}
+	// Field vectors are cell-limited above. Repeated projections must also fit
+	// within a cumulative budget for names and variable-width values.
+	remaining := (32 << 20) - len(key)
 	frame := data.NewFrame(key)
 	for _, col := range columns {
 		top := isTopLevelRecordProp(col)
@@ -111,6 +114,10 @@ func recordsListFrame(items []json.RawMessage, typing json.RawMessage, rq *recor
 				name = withUnitSuffix(col, stringProp(unit.Values["externalId"]), units)
 			}
 		}
+		remaining -= len(name)
+		if remaining < 0 {
+			return nil, errRecordFrameSize
+		}
 		n := len(rows)
 		var field *data.Field
 		switch kind {
@@ -127,11 +134,26 @@ func recordsListFrame(items []json.RawMessage, typing json.RawMessage, rq *recor
 				if err != nil {
 					return nil, err
 				}
+				remaining -= len(v)
+				if remaining < 0 {
+					return nil, errRecordFrameSize
+				}
 				values[i] = v
 			}
 			field = data.NewField(name, nil, values)
 		default:
-			field = newNullableStringField(name, n, at, recordStringCell)
+			values := make([]*string, n)
+			for i := range values {
+				if v := at(i); v != nil {
+					text := recordStringCell(v)
+					remaining -= len(text)
+					if remaining < 0 {
+						return nil, errRecordFrameSize
+					}
+					values[i] = &text
+				}
+			}
+			field = data.NewField(name, nil, values)
 		}
 		frame.Fields = append(frame.Fields, field)
 	}

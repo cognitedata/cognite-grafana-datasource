@@ -2,7 +2,9 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,5 +111,45 @@ func TestRecordsListQueryData(t *testing.T) {
 	query.JSON = []byte(`{"tab":"Records","recordsQuery":{"mode":"aggregate"}}`)
 	if got := ds.query(t.Context(), query, ""); got.Status != backend.StatusNotImplemented {
 		t.Errorf("unexpected aggregate response: %+v", got)
+	}
+}
+
+func TestRecordsWindowNoticeParity(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/backend-parity/records-window-notices.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		From     string
+		Warnings []string
+	}
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		_, warnings := recordsWindow(&recordsQueryPayload{TimeFilterMode: "custom", TimeFilterFrom: &tc.From}, recordTimeWindow{0, 10000}, recordsStream{}, 0)
+		if !reflect.DeepEqual(warnings, tc.Warnings) {
+			t.Errorf("%s: got %v, want %v", tc.From, warnings, tc.Warnings)
+		}
+	}
+	var stream recordsStream
+	stream.Settings.Limits.MaxFilteringInterval = "PT1.0009S"
+	window, _ := recordsWindow(&recordsQueryPayload{TimeFilterMode: "custom"}, recordTimeWindow{0, 10000}, stream, 0)
+	if window == nil || window.Gte != 8999 {
+		t.Fatalf("fractional stream interval produced window %v", window)
+	}
+}
+
+func TestRecordsFrameRepeatedVariableWidthColumn(t *testing.T) {
+	rq := recordsQueryPayload{View: &recordsView{View: View{Space: "s", ExternalID: "v", Version: "1"}}, Columns: make([]string, 33)}
+	for i := range rq.Columns {
+		rq.Columns[i] = "p"
+	}
+	item := json.RawMessage(`{"properties":{"s":{"v/1":{"p":"` + strings.Repeat("x", 1<<20) + `"}}}}`)
+	for _, kind := range []string{"text", "json"} {
+		typing := json.RawMessage(`{"s":{"v/1":{"p":{"type":{"type":"` + kind + `"}}}}}`)
+		if _, err := recordsListFrame([]json.RawMessage{item}, typing, &rq, nil); !errors.Is(err, errRecordFrameSize) {
+			t.Errorf("%s: expected frame size error, got %v", kind, err)
+		}
 	}
 }
