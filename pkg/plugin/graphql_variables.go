@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 )
@@ -132,15 +131,10 @@ func variableScalar(value any) string {
 	}
 }
 
-// ECMAScript trim includes BOM and excludes the Unicode NEXT LINE character.
-func trimInstanceRefPart(value string) string {
-	return strings.TrimFunc(value, func(r rune) bool { return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) })
-}
-
 func variableRef(row *orderedObj) string {
 	own := func(obj *orderedObj) *orderedObj {
-		space := trimInstanceRefPart(stringProp(obj.Values["space"]))
-		id := trimInstanceRefPart(stringProp(obj.Values["externalId"]))
+		space := trimJSSpace(stringProp(obj.Values["space"]))
+		id := trimJSSpace(stringProp(obj.Values["externalId"]))
 		if space == "" || id == "" {
 			return nil
 		}

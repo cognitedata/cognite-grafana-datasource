@@ -381,6 +381,10 @@ export function applyStreamConstraints(
   return { query: effective, warnings };
 }
 
+export function clampRecordsLimit(limit?: number): number {
+  return Math.trunc(Math.min(Math.max(limit || RECORDS_PAGE_LIMIT, 1), RECORDS_PAGE_LIMIT));
+}
+
 export function buildRecordsFilterRequest(
   query: RecordsQuery,
   range: Tuple<number> | null,
@@ -416,7 +420,7 @@ export function buildRecordsFilterRequest(
     ],
     ...(filter && { filter }),
     ...(sort && { sort }),
-    limit: Math.min(Math.max(query.limit || RECORDS_PAGE_LIMIT, 1), RECORDS_PAGE_LIMIT),
+    limit: clampRecordsLimit(query.limit),
     ...(targetUnits && { targetUnits }),
     includeTyping: true,
   };

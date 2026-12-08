@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const stateLabelToken = "state"
@@ -152,4 +153,9 @@ func interpolateCogniteTimeSeriesInstanceLabel(labelSrc string, props map[string
 		val, _ := resolveTimeSeriesLabelPath(props, group)
 		return renderLabelToken(group, val, true)
 	})
+}
+
+// ECMAScript trim includes BOM and excludes the Unicode NEXT LINE character.
+func trimJSSpace(value string) string {
+	return strings.TrimFunc(value, func(r rune) bool { return r == '\uFEFF' || (r != '\u0085' && unicode.IsSpace(r)) })
 }

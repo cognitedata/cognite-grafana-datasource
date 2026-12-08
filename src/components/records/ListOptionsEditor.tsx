@@ -2,6 +2,7 @@ import React from 'react';
 import { EditorField, EditorFieldGroup } from '@grafana/plugin-ui';
 import { SelectableValue } from '@grafana/data';
 import { RECORDS_PAGE_LIMIT } from '../../constants';
+import { clampRecordsLimit } from '../../cdf/records/request';
 import { BlurInput } from './BlurInput';
 import { PropertyColumnsField } from '../common/PropertyColumnsField';
 
@@ -41,7 +42,7 @@ export const ListOptionsEditor = ({
         type="number"
         value={String(limit)}
         onCommit={(text) =>
-          onChange({ limit: Math.min(Math.max(Number(text) || 1, 1), RECORDS_PAGE_LIMIT) })
+          onChange({ limit: clampRecordsLimit(Number(text) || 1) })
         }
       />
     </EditorField>
