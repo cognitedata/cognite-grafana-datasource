@@ -344,12 +344,19 @@ func buildRecordsFilterRequest(rq recordsQueryPayload, win *recordTimeWindow) (m
 		req["targetUnits"] = tu
 	}
 	// Include JSON escaping, fixed fields and all user values in the final limit.
-	encoded, err := json.Marshal(req)
-	if err != nil {
+	if err := checkRecordsRequestSize(req); err != nil {
 		return nil, nil, err
 	}
-	if len(encoded) > maxQueryPayloadBytes {
-		return nil, nil, errRecordsRequestSize
-	}
 	return req, warnings, nil
+}
+
+func checkRecordsRequestSize(req map[string]any) error {
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if len(encoded) > maxQueryPayloadBytes {
+		return errRecordsRequestSize
+	}
+	return nil
 }
