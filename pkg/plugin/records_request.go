@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -11,6 +12,8 @@ import (
 )
 
 const recordsMaxLimit = 1000
+
+var errRecordsRequestSize = errors.New("Expanded Records request exceeds 1 MiB")
 
 var recordEpochMillis = regexp.MustCompile(`^-?[0-9]+$`)
 var recordDecimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
@@ -43,7 +46,7 @@ type recordsQueryPayload struct {
 	View        *View              `json:"view"`
 	Filters     []recordFilterRow  `json:"filters"`
 	Sort        []recordSortRow    `json:"sort"`
-	Limit       int                `json:"limit"`
+	Limit       float64            `json:"limit"`
 	Columns     []string           `json:"columns"`
 	TargetUnits []recordTargetUnit `json:"targetUnits"`
 	UnitSystem  string             `json:"unitSystem"`
@@ -60,11 +63,22 @@ func isTopLevelRecordProp(prop string) bool {
 	}
 	return false
 }
-func recordPropertyPath(view *View, prop string) []string {
+
+// Charge repeated view prefixes before serializing the expanded request.
+type recordPaths struct {
+	space, viewKey string
+	remaining      int
+}
+
+func (p *recordPaths) property(prop string) ([]string, error) {
 	if isTopLevelRecordProp(prop) {
-		return []string{prop}
+		return []string{prop}, nil
 	}
-	return []string{view.Space, view.ExternalID + "/" + view.Version, prop}
+	p.remaining -= len(p.space) + len(p.viewKey)
+	if p.remaining < 0 {
+		return nil, errRecordsRequestSize
+	}
+	return []string{p.space, p.viewKey, prop}, nil
 }
 
 func coerceRecordFilterValue(raw, propType, propName string) (any, error) {
@@ -112,20 +126,17 @@ func coerceRecordFilterValue(raw, propType, propName string) (any, error) {
 	}
 	return value, nil
 }
-func buildRecordsFilter(rq recordsQueryPayload) (map[string]any, error) {
+func buildRecordsFilter(rq recordsQueryPayload, paths *recordPaths) (map[string]any, error) {
 	var clauses []map[string]any
 	for _, row := range rq.Filters {
 		if row.Property == "" {
 			continue
 		}
-		propPath := recordPropertyPath(rq.View, row.Property)
-		var leaf map[string]any
+		var predicate map[string]any
 
 		switch row.Operator {
 		case "exists":
-			leaf = map[string]any{
-				"exists": map[string]any{"property": propPath},
-			}
+			predicate = map[string]any{}
 		case "equals":
 			if trimJSSpace(row.Value) == "" {
 				continue
@@ -134,16 +145,12 @@ func buildRecordsFilter(rq recordsQueryPayload) (map[string]any, error) {
 			if err != nil {
 				return nil, err
 			}
-			leaf = map[string]any{
-				"equals": map[string]any{"property": propPath, "value": val},
-			}
+			predicate = map[string]any{"value": val}
 		case "prefix":
 			if trimJSSpace(row.Value) == "" {
 				continue
 			}
-			leaf = map[string]any{
-				"prefix": map[string]any{"property": propPath, "value": trimJSSpace(row.Value)},
-			}
+			predicate = map[string]any{"value": trimJSSpace(row.Value)}
 		case "in", "containsAny", "containsAll":
 			var coerced []any
 			for _, rawVal := range row.Values {
@@ -159,11 +166,9 @@ func buildRecordsFilter(rq recordsQueryPayload) (map[string]any, error) {
 			if len(coerced) == 0 {
 				continue
 			}
-			leaf = map[string]any{
-				row.Operator: map[string]any{"property": propPath, "values": coerced},
-			}
+			predicate = map[string]any{"values": coerced}
 		case "range":
-			rangeBody := map[string]any{"property": propPath}
+			rangeBody := map[string]any{}
 			hasBound := false
 			for _, pair := range []struct {
 				key string
@@ -185,11 +190,17 @@ func buildRecordsFilter(rq recordsQueryPayload) (map[string]any, error) {
 			if !hasBound {
 				continue
 			}
-			leaf = map[string]any{"range": rangeBody}
+			predicate = rangeBody
 		default:
 			continue
 		}
 
+		path, err := paths.property(row.Property)
+		if err != nil {
+			return nil, err
+		}
+		predicate["property"] = path
+		leaf := map[string]any{row.Operator: predicate}
 		if row.Negate {
 			leaf = map[string]any{"not": leaf}
 		}
@@ -231,9 +242,9 @@ func buildRecordsSort(sortRows []recordSortRow) ([]map[string]any, []string) {
 	return out, unmapped
 }
 
-func buildRecordsTargetUnits(rq recordsQueryPayload) map[string]any {
+func buildRecordsTargetUnits(rq recordsQueryPayload, paths *recordPaths) (map[string]any, error) {
 	if sys := trimJSSpace(rq.UnitSystem); sys != "" {
-		return map[string]any{"unitSystemName": sys}
+		return map[string]any{"unitSystemName": sys}, nil
 	}
 	var props []map[string]any
 	for _, tu := range rq.TargetUnits {
@@ -242,29 +253,34 @@ func buildRecordsTargetUnits(rq recordsQueryPayload) map[string]any {
 		if trimJSSpace(prop) == "" || uid == "" {
 			continue
 		}
+		path, err := paths.property(prop)
+		if err != nil {
+			return nil, err
+		}
 		props = append(props, map[string]any{
-			"property": recordPropertyPath(rq.View, prop),
+			"property": path,
 			"unit":     map[string]any{"externalId": uid},
 		})
 	}
 	if len(props) == 0 {
-		return nil
+		return nil, nil
 	}
-	return map[string]any{"properties": props}
+	return map[string]any{"properties": props}, nil
 }
 
-func clampRecordsLimit(limit int) int {
+func clampRecordsLimit(limit float64) int {
 	if limit == 0 {
 		return recordsMaxLimit
 	}
-	return min(max(limit, 1), recordsMaxLimit)
+	return int(min(max(limit, 1), recordsMaxLimit))
 }
 
 func buildRecordsFilterRequest(rq recordsQueryPayload, win *recordTimeWindow) (map[string]any, []string, error) {
 	if rq.View == nil {
 		return nil, nil, fmt.Errorf("Select a record view first.")
 	}
-	filter, err := buildRecordsFilter(rq)
+	paths := recordPaths{space: rq.View.Space, viewKey: rq.View.ExternalID + "/" + rq.View.Version, remaining: maxQueryPayloadBytes}
+	filter, err := buildRecordsFilter(rq, &paths)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -310,8 +326,20 @@ func buildRecordsFilterRequest(rq recordsQueryPayload, win *recordTimeWindow) (m
 	if len(sortClause) > 0 {
 		req["sort"] = sortClause
 	}
-	if tu := buildRecordsTargetUnits(rq); tu != nil {
+	tu, err := buildRecordsTargetUnits(rq, &paths)
+	if err != nil {
+		return nil, nil, err
+	}
+	if tu != nil {
 		req["targetUnits"] = tu
+	}
+	// Include JSON escaping, fixed fields and all user values in the final limit.
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(encoded) > maxQueryPayloadBytes {
+		return nil, nil, errRecordsRequestSize
 	}
 	return req, warnings, nil
 }

@@ -2,8 +2,10 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -65,7 +67,7 @@ func TestRecordsRequestLimits(t *testing.T) {
 		t.Fatal("expected invalid reference error")
 	}
 	for _, limit := range []int{0, 1001} {
-		if got := clampRecordsLimit(limit); got != 1000 {
+		if got := clampRecordsLimit(float64(limit)); got != 1000 {
 			t.Fatalf("limit %d became %d", limit, got)
 		}
 	}
@@ -76,5 +78,24 @@ func TestRecordsRequestLimits(t *testing.T) {
 	sort, unmapped := buildRecordsSort(append(rows, recordSortRow{Property: "stale"}))
 	if len(sort) != 5 || !reflect.DeepEqual(unmapped, []string{"stale"}) {
 		t.Fatalf("sort=%v unmapped=%v", sort, unmapped)
+	}
+}
+
+func TestExpandedRecordsRequestLimit(t *testing.T) {
+	q := recordsQueryPayload{View: &View{ExternalID: strings.Repeat("v", 4096)}}
+	for i := 0; i < 150; i++ {
+		q.Filters = append(q.Filters, recordFilterRow{Property: "p", Operator: "exists"})
+		q.TargetUnits = append(q.TargetUnits, recordTargetUnit{Property: "p", UnitExternalID: "u"})
+	}
+	if _, _, err := buildRecordsFilterRequest(q, nil); !errors.Is(err, errRecordsRequestSize) {
+		t.Fatalf("expected expanded request size error, got %v", err)
+	}
+	q.TargetUnits = nil
+	if _, _, err := buildRecordsFilterRequest(q, nil); err != nil {
+		t.Fatalf("valid request rejected: %v", err)
+	}
+	q.View.ExternalID = strings.Repeat("<", 4096)
+	if _, _, err := buildRecordsFilterRequest(q, nil); !errors.Is(err, errRecordsRequestSize) {
+		t.Fatalf("expected escaped size error, got %v", err)
 	}
 }

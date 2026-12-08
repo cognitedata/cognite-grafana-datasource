@@ -34,5 +34,15 @@
     "name":"reserved columns fall back to wildcard and unit system takes precedence",
     "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"columns":["space"],"limit":-3,"unitSystem":" SI ","targetUnits":[{"property":"t","unitExternalId":"u"}]},
     "range":null,"body":{"sources":[{"source":{"type":"view","space":"s","externalId":"Reading","version":"1"},"properties":["*"]}],"limit":1,"includeTyping":true,"targetUnits":{"unitSystemName":"SI"}},"unmapped":[]
+  },
+  {
+    "name":"fractional limit truncates",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"limit":12.75},
+    "range":null,"body":{"sources":[{"source":{"type":"view","space":"s","externalId":"Reading","version":"1"},"properties":["*"]}],"limit":12,"includeTyping":true},"unmapped":[]
+  },
+  {
+    "name":"oversized limit clamps before integer conversion",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"limit":1e20},
+    "range":null,"body":{"sources":[{"source":{"type":"view","space":"s","externalId":"Reading","version":"1"},"properties":["*"]}],"limit":1000,"includeTyping":true},"unmapped":[]
   }
 ]
