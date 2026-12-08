@@ -29,6 +29,9 @@ export function validateMetricName(
   if (/[.[\]>]/.test(trimmed)) {
     return 'Name cannot contain . [ ] or >';
   }
+  if (trimmed === '__proto__') {
+    return '"__proto__" is a reserved metric name';
+  }
   if (RESERVED_METRIC_NAMES.includes(trimmed)) {
     return `"${trimmed}" is reserved by the API`;
   }
@@ -101,16 +104,12 @@ export function normalizeInterval(
     return { warning: `Interval "${value}" must be greater than zero.` };
   }
   // w/M/y are valid Grafana units but the API rejects them, so fold to days.
-  if (unit === 'w') {
-    return { interval: `${amount * 7}d` };
+  const days = unit === 'w' ? 7 : unit === 'M' ? 30 : unit === 'y' ? 365 : undefined;
+  const normalized = days ? amount * days : amount;
+  if (!Number.isSafeInteger(normalized)) {
+    return { warning: `Interval "${value}" is not a valid fixed interval.` };
   }
-  if (unit === 'M') {
-    return { interval: `${amount * 30}d` };
-  }
-  if (unit === 'y') {
-    return { interval: `${amount * 365}d` };
-  }
-  return { interval: `${amount}${unit}` };
+  return { interval: `${normalized}${days ? 'd' : unit}` };
 }
 
 /** Deterministic node names so the response walker can find its way back down. */

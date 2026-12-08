@@ -16,11 +16,28 @@ type recordMetric struct {
 	Property string `json:"property"`
 }
 type recordBucket struct {
-	Kind     string  `json:"kind"`
-	Property string  `json:"property"`
-	Interval string  `json:"interval"`
-	Size     float64 `json:"size"`
+	Kind     string           `json:"kind"`
+	Property string           `json:"property"`
+	Interval string           `json:"interval"`
+	Size     recordBucketSize `json:"size"`
 }
+
+// Provisioned dashboards may store the numeric size as a string.
+type recordBucketSize float64
+
+func (size *recordBucketSize) UnmarshalJSON(raw []byte) error {
+	value := string(raw)
+	if len(raw) > 0 && raw[0] == '"' {
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return err
+		}
+		value = trimJSSpace(value)
+	}
+	n, _ := finiteRecordNumber(value)
+	*size = recordBucketSize(n)
+	return nil
+}
+
 type recordsAggregateQuery struct {
 	recordsQueryPayload
 	Metrics []recordMetric `json:"metrics"`
@@ -44,6 +61,8 @@ func metricNameIssue(name string, definitions map[string]any) string {
 		return "name cannot contain . [ ] or >"
 	case name == "_count" || name == "_bucket_count":
 		return fmt.Sprintf("%q is reserved by the api", name)
+	case name == "__proto__":
+		return `"__proto__" is a reserved metric name`
 	case strings.HasPrefix(name, "bucket_"):
 		return `"bucket_" is a reserved prefix`
 	case definitions[name] != nil:
@@ -113,9 +132,9 @@ func recordsHistogramInterval(raw string, span, points int64) (string, string) {
 				amount *= 365
 				unit = "d"
 			}
-			if !math.IsInf(amount, 0) {
-				b, _ := json.Marshal(amount)
-				return string(b) + unit, ""
+			// Above the safe integer range a decimal interval can change during conversion.
+			if amount <= (1<<53)-1 {
+				return strconv.FormatInt(int64(amount), 10) + unit, ""
 			}
 		} else if amount == 0 {
 			reason = fmt.Sprintf("Interval \"%s\" must be greater than zero.", raw)
