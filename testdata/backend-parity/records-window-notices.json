@@ -1,0 +1,10 @@
+[
+  {
+    "from":"{{endTime}} - {{maxFilteringInterval}}",
+    "warnings":["Time filter \"from\" is invalid: {{maxFilteringInterval}} is only available on streams that declare one.","The custom time window could not be resolved, so the dashboard time range was used instead."]
+  },
+  {
+    "from":"{{bogus}}",
+    "warnings":["Time filter \"from\" is invalid: Unknown variable {{bogus}}.","The custom time window could not be resolved, so the dashboard time range was used instead."]
+  }
+]

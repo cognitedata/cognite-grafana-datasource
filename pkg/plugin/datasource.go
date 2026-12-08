@@ -88,7 +88,8 @@ func (d *Datasource) CheckHealth(ctx context.Context, req *backend.CheckHealthRe
 }
 
 type Query struct {
-	Model *modelQuery `json:"flexibleDataModellingQuery"`
+	Records json.RawMessage `json:"recordsQuery"`
+	Model   *modelQuery     `json:"flexibleDataModellingQuery"`
 	seriesTarget
 	Label    string               `json:"label"`
 	Overlay  activityOverlayQuery `json:"cogniteActivityQuery"`
@@ -127,12 +128,24 @@ func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string
 			if model.Model == nil || !slices.Contains([]string{"", "instances", "numeric", "state", "string"}, model.Model.QueryType) {
 				return backend.ErrDataResponse(backend.StatusNotImplemented, "Unsupported Data Models query mode")
 			}
-		case "CogniteTimeSeries", "CogniteActivity":
+		case "CogniteTimeSeries", "CogniteActivity", "Records":
 		default:
 			return backend.ErrDataResponse(backend.StatusNotImplemented, "Backend querying is not supported yet")
 		}
 		if d.configErr != nil {
 			return backend.ErrDataResponse(http.StatusBadRequest, d.configErr.Error())
+		}
+		if model.Tab == "Records" {
+			var records *recordsQueryPayload
+			if len(model.Records) > 0 {
+				if err := json.Unmarshal(model.Records, &records); err != nil {
+					return backend.ErrDataResponse(http.StatusBadRequest, "Invalid Records query JSON")
+				}
+			}
+			if records != nil && records.Mode != "" && records.Mode != "list" {
+				return backend.ErrDataResponse(backend.StatusNotImplemented, "Only Records list queries support backend execution")
+			}
+			return d.queryRecordsList(ctx, auth, q, records)
 		}
 		if model.Tab == "Data Models" {
 			return d.queryDataModel(ctx, auth, q, model)

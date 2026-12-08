@@ -42,14 +42,24 @@ type recordTargetUnit struct {
 	UnitExternalID string `json:"unitExternalId"`
 }
 
+type recordsView struct {
+	View
+	StreamID string `json:"streamId"`
+}
+
 type recordsQueryPayload struct {
-	View        *View              `json:"view"`
-	Filters     []recordFilterRow  `json:"filters"`
-	Sort        []recordSortRow    `json:"sort"`
-	Limit       float64            `json:"limit"`
-	Columns     []string           `json:"columns"`
-	TargetUnits []recordTargetUnit `json:"targetUnits"`
-	UnitSystem  string             `json:"unitSystem"`
+	Mode           string             `json:"mode"`
+	TimeFilterMode string             `json:"timeFilterMode"`
+	TimeFilterFrom *string            `json:"timeFilterFrom"`
+	TimeFilterTo   *string            `json:"timeFilterTo"`
+	HideUnitSuffix bool               `json:"hideUnitSuffix"`
+	View           *recordsView       `json:"view"`
+	Filters        []recordFilterRow  `json:"filters"`
+	Sort           []recordSortRow    `json:"sort"`
+	Limit          float64            `json:"limit"`
+	Columns        []string           `json:"columns"`
+	TargetUnits    []recordTargetUnit `json:"targetUnits"`
+	UnitSystem     string             `json:"unitSystem"`
 }
 type recordTimeWindow struct {
 	Gte int64 `json:"gte"`

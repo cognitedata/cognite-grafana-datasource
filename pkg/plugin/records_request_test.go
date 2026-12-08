@@ -61,7 +61,7 @@ func TestRecordsRequestLimits(t *testing.T) {
 	if _, _, err := buildRecordsFilterRequest(q, nil); err == nil {
 		t.Fatal("expected missing view error")
 	}
-	q.View = &View{}
+	q.View = &recordsView{}
 	q.Filters = []recordFilterRow{{Property: "asset", Operator: "equals", PropertyType: "direct", Value: `{"space":"s","externalId":" "}`}}
 	if _, _, err := buildRecordsFilterRequest(q, nil); err == nil {
 		t.Fatal("expected invalid reference error")
@@ -82,7 +82,7 @@ func TestRecordsRequestLimits(t *testing.T) {
 }
 
 func TestExpandedRecordsRequestLimit(t *testing.T) {
-	q := recordsQueryPayload{View: &View{ExternalID: strings.Repeat("v", 4096)}}
+	q := recordsQueryPayload{View: &recordsView{View: View{ExternalID: strings.Repeat("v", 4096)}}}
 	for i := 0; i < 150; i++ {
 		q.Filters = append(q.Filters, recordFilterRow{Property: "p", Operator: "exists"})
 		q.TargetUnits = append(q.TargetUnits, recordTargetUnit{Property: "p", UnitExternalID: "u"})

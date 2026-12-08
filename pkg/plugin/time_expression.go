@@ -22,7 +22,7 @@ type TimeExpressionContext struct {
 	StartTime              *int64
 	EndTime                *int64
 	Now                    *int64
-	MaxFilteringIntervalMs *int64
+	MaxFilteringIntervalMs *float64
 }
 
 // TimeExpressionResult mirrors the TypeScript evaluateTimeExpression return shape.
@@ -146,7 +146,7 @@ func tokenizeTimeExpression(expr string, ctx TimeExpressionContext) ([]teToken, 
 		if ch == '{' && i+1 < n && expr[i+1] == '{' {
 			end := strings.Index(expr[i+2:], "}}")
 			if end < 0 {
-				return nil, fmt.Errorf("Unterminated variable placeholder")
+				return nil, fmt.Errorf("Unexpected character \"{\"")
 			}
 			rawVar := strings.TrimSpace(expr[i+2 : i+2+end])
 			i += 2 + end + 2
@@ -177,7 +177,7 @@ func tokenizeTimeExpression(expr string, ctx TimeExpressionContext) ([]teToken, 
 			lit := rest[:loc[1]]
 			ms, ok := parseUTCInstantMs(lit)
 			if !ok {
-				return nil, fmt.Errorf("Invalid timestamp %q", lit)
+				return nil, fmt.Errorf("%q is not a valid date", lit)
 			}
 			tokens = append(tokens, teToken{Kind: teTokValue, Val: teValue{Kind: teInstant, Val: float64(ms)}})
 			i += loc[1]
@@ -211,12 +211,12 @@ func resolveTimeAnchor(name string, ctx TimeExpressionContext) (teValue, error) 
 	switch name {
 	case "startTime":
 		if ctx.StartTime == nil {
-			return teValue{}, fmt.Errorf("\"{{startTime}}\" requires a dashboard time range")
+			return teValue{}, fmt.Errorf("{{startTime}} needs a dashboard time range")
 		}
 		return teValue{Kind: teInstant, Val: float64(*ctx.StartTime)}, nil
 	case "endTime":
 		if ctx.EndTime == nil {
-			return teValue{}, fmt.Errorf("\"{{endTime}}\" requires a dashboard time range")
+			return teValue{}, fmt.Errorf("{{endTime}} needs a dashboard time range")
 		}
 		return teValue{Kind: teInstant, Val: float64(*ctx.EndTime)}, nil
 	case "now":
@@ -225,12 +225,12 @@ func resolveTimeAnchor(name string, ctx TimeExpressionContext) (teValue, error) 
 		}
 		return teValue{Kind: teInstant, Val: float64(time.Now().UnixMilli())}, nil
 	case "maxFilteringInterval":
-		if ctx.MaxFilteringIntervalMs == nil || *ctx.MaxFilteringIntervalMs <= 0 {
-			return teValue{}, fmt.Errorf("{{maxFilteringInterval}} is only available on streams with a filtering interval limit")
+		if ctx.MaxFilteringIntervalMs == nil {
+			return teValue{}, fmt.Errorf("{{maxFilteringInterval}} is only available on streams that declare one")
 		}
-		return teValue{Kind: teDuration, Val: float64(*ctx.MaxFilteringIntervalMs)}, nil
+		return teValue{Kind: teDuration, Val: *ctx.MaxFilteringIntervalMs}, nil
 	default:
-		return teValue{}, fmt.Errorf("Unknown variable \"{{%s}}\"", name)
+		return teValue{}, fmt.Errorf("Unknown variable {{%s}}", name)
 	}
 }
 
@@ -300,7 +300,7 @@ func (p *teParser) parseUnary() (teValue, error) {
 			return teValue{}, err
 		}
 		if v.Kind == teInstant {
-			return teValue{}, fmt.Errorf(`Cannot apply unary "-" to a timestamp`)
+			return teValue{}, fmt.Errorf(`Cannot negate a date`)
 		}
 		v.Val = -v.Val
 		return v, nil
@@ -323,8 +323,10 @@ func (p *teParser) parsePrimary() (teValue, error) {
 		}
 		p.next()
 		return v, nil
+	case teTokEOF:
+		return teValue{}, fmt.Errorf("Unexpected end of expression")
 	default:
-		return teValue{}, fmt.Errorf("Expected a value or opening parenthesis")
+		return teValue{}, fmt.Errorf("Expected a value")
 	}
 }
 
@@ -340,7 +342,7 @@ func applyTeAddSub(op byte, a, b teValue) (teValue, error) {
 		case a.Kind == teNumber && b.Kind == teNumber:
 			return teValue{Kind: teNumber, Val: a.Val + b.Val}, nil
 		default:
-			return teValue{}, fmt.Errorf("Cannot add %s and %s", teKindLabel(a.Kind), teKindLabel(b.Kind))
+			return teValue{}, fmt.Errorf("Cannot add %s and %s", teKindLabel(b.Kind), teKindLabel(a.Kind))
 		}
 	}
 	// Subtraction
@@ -354,7 +356,7 @@ func applyTeAddSub(op byte, a, b teValue) (teValue, error) {
 	case a.Kind == teNumber && b.Kind == teNumber:
 		return teValue{Kind: teNumber, Val: a.Val - b.Val}, nil
 	default:
-		return teValue{}, fmt.Errorf("Cannot subtract %s from %s", teKindLabel(b.Kind), teKindLabel(a.Kind))
+		return teValue{}, fmt.Errorf("Cannot subtract %s and %s", teKindLabel(b.Kind), teKindLabel(a.Kind))
 	}
 }
 
@@ -368,12 +370,12 @@ func applyTeMulDiv(op byte, a, b teValue) (teValue, error) {
 		case a.Kind == teNumber && b.Kind == teDuration:
 			return teValue{Kind: teDuration, Val: a.Val * b.Val}, nil
 		default:
-			return teValue{}, fmt.Errorf("Cannot multiply %s and %s", teKindLabel(a.Kind), teKindLabel(b.Kind))
+			return teValue{}, fmt.Errorf("Cannot multiply %s by %s", teKindLabel(a.Kind), teKindLabel(b.Kind))
 		}
 	}
 	// Division
-	if b.Val == 0 {
-		return teValue{}, fmt.Errorf("Cannot divide by zero")
+	if b.Val == 0 && (b.Kind == teNumber || a.Kind == teDuration && b.Kind == teDuration) {
+		return teValue{}, fmt.Errorf("Division by zero")
 	}
 	switch {
 	case a.Kind == teNumber && b.Kind == teNumber:
@@ -390,11 +392,11 @@ func applyTeMulDiv(op byte, a, b teValue) (teValue, error) {
 func teKindLabel(k teValueKind) string {
 	switch k {
 	case teInstant:
-		return "timestamp"
+		return "a instant"
 	case teDuration:
-		return "duration"
+		return "a duration"
 	default:
-		return "number"
+		return "a number"
 	}
 }
 
@@ -402,7 +404,7 @@ func teKindLabel(k teValueKind) string {
 func evaluateTimeExpression(expr string, ctx TimeExpressionContext) TimeExpressionResult {
 	trimmed := strings.TrimSpace(expr)
 	if trimmed == "" {
-		return TimeExpressionResult{Error: "Expression is empty"}
+		return TimeExpressionResult{Error: "Enter a time expression"}
 	}
 	// Bound token allocation and recursive descent for user-supplied expressions.
 	if len(trimmed) > 4096 {
@@ -418,19 +420,19 @@ func evaluateTimeExpression(expr string, ctx TimeExpressionContext) TimeExpressi
 		return TimeExpressionResult{Error: err.Error()}
 	}
 	if p.peek().Kind != teTokEOF {
-		return TimeExpressionResult{Error: "Unexpected trailing tokens in time expression"}
+		return TimeExpressionResult{Error: "Unexpected trailing input"}
 	}
 	if val.Kind != teInstant {
 		return TimeExpressionResult{
-			Error: fmt.Sprintf("Expression resolves to a %s, not a point in time", teKindLabel(val.Kind)),
+			Error: fmt.Sprintf("Expression resolves to %s; it must resolve to a point in time", teKindLabel(val.Kind)),
 		}
 	}
 	if math.IsNaN(val.Val) || math.IsInf(val.Val, 0) {
-		return TimeExpressionResult{Error: "Expression evaluated to a non-finite value"}
+		return TimeExpressionResult{Error: "Expression does not resolve to a valid date"}
 	}
 	// JavaScript Date accepts instants within 100 million days of the epoch.
 	if math.Abs(val.Val) > 8.64e15 {
-		return TimeExpressionResult{Error: "Timestamp is outside the supported date range"}
+		return TimeExpressionResult{Error: "RangeError: Invalid time value"}
 	}
 	whole := math.Floor(val.Val)
 	if val.Val-whole >= 0.5 {
