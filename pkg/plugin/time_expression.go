@@ -437,10 +437,14 @@ func evaluateTimeExpression(expr string, ctx TimeExpressionContext) TimeExpressi
 		whole++
 	}
 	ms := int64(whole)
+	return TimeExpressionResult{OK: true, MS: ms, ISO: formatEpochISO(ms)}
+}
+
+func formatEpochISO(ms int64) string {
 	instant := time.UnixMilli(ms).UTC()
 	iso := instant.Format("2006-01-02T15:04:05.000Z")
 	if year := instant.Year(); year < 0 || year > 9999 {
 		iso = fmt.Sprintf("%+07d%s", year, instant.Format("-01-02T15:04:05.000Z"))
 	}
-	return TimeExpressionResult{OK: true, MS: ms, ISO: iso}
+	return iso
 }

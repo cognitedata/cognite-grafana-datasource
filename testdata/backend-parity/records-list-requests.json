@@ -1,0 +1,38 @@
+[
+  {
+    "name": "view projection, mixed filter paths, mapped sort and unit conversion",
+    "query": {
+      "view": {"space":"s","externalId":"Reading","version":"1","streamId":"events"},
+      "columns":["externalId","temperature"," "],"limit":12,
+      "filters":[
+        {"property":"createdTime","operator":"range","propertyType":"timestamp","gte":"-1"},
+        {"property":"observed","operator":"range","propertyType":"timestamp","lte":"-1"},
+        {"property":"temperature","operator":"containsAny","propertyType":"float64","values":[" 1.25 ","","0x10","NaN"],"negate":true},
+        {"property":"asset","operator":"equals","propertyType":"direct","value":"{\"space\":\" s \",\"externalId\":\" a \"}"},
+        {"property":"externalId","operator":"prefix","value":" tag "}
+      ],
+      "sort":[{"property":"createdTime","direction":"desc"},{"property":"lost"},{"property":"temperature","containerSpace":"s","containerExternalId":"Readings","containerPropertyIdentifier":"temp"}],
+      "targetUnits":[{"property":"temperature","unitExternalId":" u "}]
+    },
+    "range":[10,20],
+    "body":{
+      "sources":[{"source":{"type":"view","space":"s","externalId":"Reading","version":"1"},"properties":["temperature"]}],
+      "includeTyping":true,"limit":12,"lastUpdatedTime":{"gte":10,"lte":20},
+      "filter":{"and":[
+        {"range":{"property":["createdTime"],"gte":-1}},
+        {"range":{"property":["s","Reading/1","observed"],"lte":"1969-12-31T23:59:59.999Z"}},
+        {"not":{"containsAny":{"property":["s","Reading/1","temperature"],"values":[1.25,16,"NaN"]}}},
+        {"equals":{"property":["s","Reading/1","asset"],"value":{"space":"s","externalId":"a"}}},
+        {"prefix":{"property":["externalId"],"value":"tag"}}
+      ]},
+      "sort":[{"property":["createdTime"],"direction":"descending"},{"property":["s","Readings","temp"],"direction":"ascending"}],
+      "targetUnits":{"properties":[{"property":["s","Reading/1","temperature"],"unit":{"externalId":"u"}}]}
+    },
+    "unmapped":["lost"]
+  },
+  {
+    "name":"reserved columns fall back to wildcard and unit system takes precedence",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"columns":["space"],"limit":-3,"unitSystem":" SI ","targetUnits":[{"property":"t","unitExternalId":"u"}]},
+    "range":null,"body":{"sources":[{"source":{"type":"view","space":"s","externalId":"Reading","version":"1"},"properties":["*"]}],"limit":1,"includeTyping":true,"targetUnits":{"unitSystemName":"SI"}},"unmapped":[]
+  }
+]
