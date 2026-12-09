@@ -1,0 +1,17 @@
+{
+  "definitions": [
+    {"input":"\ufeffpump_2\u00a0","issue":""},
+    {"input":"\u0085A","issue":"Use letters, digits and _, not starting with a digit"},
+    {"input":"","issue":"Name is required"},
+    {"input":"2pump","issue":"Use letters, digits and _, not starting with a digit"},
+    {"input":"pump.speed","issue":"Use letters, digits and _, not starting with a digit"},
+    {"input":"abcdefghijklmnopqrstuvwxyz123456","issue":""},
+    {"input":"abcdefghijklmnopqrstuvwxyz1234567","issue":"Names have at most 32 characters"},
+    {"input":" A ","others":["A"],"issue":"Names must be unique"},
+    {"input":"AVG","others":["avg"],"issue":""}
+  ],
+  "reserved":["sin","cos","ln","sqrt","exp","abs","pow","round","on_error","max","min","avg","sum","map","pi"],
+  "variables":["_pump2","speed","pi2","abcdefghijklmnopqrstuvwxyz1234567"],
+  "templates":["$speed","${speed:raw}","[[pump_2]]","$2","[[avg]]"],
+  "invalid":["2pump","$","${speed}","${:raw}","${speed:}","[[pump]","[[pump.speed]]"]
+}
