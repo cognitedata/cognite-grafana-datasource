@@ -19,6 +19,12 @@ func jsPropertyIndex(key string) uint64 {
 	return n
 }
 
+func jsPropertyOrder(keys []string) []string {
+	keys = slices.Clone(keys)
+	slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(jsPropertyIndex(a), jsPropertyIndex(b)) })
+	return keys
+}
+
 func activityCellText(value any) string {
 	switch value.(type) {
 	case *orderedObj, []any:
@@ -56,8 +62,7 @@ func writeActivityJSON(b *jsTextBuffer, value any) {
 			b.exceeded = true
 			return
 		}
-		keys := slices.Clone(v.Keys)
-		slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(jsPropertyIndex(a), jsPropertyIndex(b)) })
+		keys := jsPropertyOrder(v.Keys)
 		b.append("{")
 		for i, k := range keys {
 			if b.exceeded {

@@ -30,5 +30,22 @@
     "aggregates":{"bucket_0":{"uniqueValueBuckets":[]}},
     "fields":[[]],
     "columns":[[]]
+  },
+  {
+    "name":"equivalent numeric keys form one series",
+    "buckets":[{"kind":"uniqueValues","property":"asset"},{"kind":"timeHistogram","property":"createdTime"}],
+    "aggregates":{"bucket_0":{"uniqueValueBuckets":[
+      {"value":1,"count":1,"aggregates":{"bucket_1":{"timeHistogramBuckets":[{"intervalStart":"2025-01-01T00:00:00Z","count":1,"aggregates":{"count":{"count":1}}}]}}},
+      {"value":1e0,"count":2,"aggregates":{"bucket_1":{"timeHistogramBuckets":[{"intervalStart":"2025-01-02T00:00:00Z","count":2,"aggregates":{"count":{"count":2}}}]}}}
+    ]}},
+    "fields":[["time","count"]],
+    "columns":[[[1735689600000,1735776000000],[1,2]]]
+  },
+  {
+    "name":"array index metric names precede ordinary names",
+    "buckets":[],
+    "aggregates":{"alpha":{"count":1},"10":{"count":2},"2":{"count":3},"01":{"count":4}},
+    "fields":[["2","10","alpha","01"]],
+    "columns":[[[3],[2],[1],[4]]]
   }
 ]

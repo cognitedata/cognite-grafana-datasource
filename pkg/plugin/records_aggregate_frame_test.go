@@ -85,3 +85,26 @@ func TestRecordsAggregateQueryData(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordsAggregateRepeatedLabelBudget(t *testing.T) {
+	// The group names and values are short. Repeating the property name on each
+	// metric field is what puts the output over the frame budget.
+	property := strings.Repeat("p", 128<<10)
+	plan := &recordsAggregatePlan{Buckets: []recordBucket{{Kind: "uniqueValues", Property: property}, {Kind: "timeHistogram", Property: "createdTime"}}}
+	var entries []any
+	for i := 0; i < 257; i++ {
+		entries = append(entries, map[string]any{"value": i, "aggregates": map[string]any{"bucket_1": map[string]any{"timeHistogramBuckets": []any{map[string]any{"intervalStart": "2025-01-01T00:00:00Z", "aggregates": map[string]any{"count": map[string]int{"count": 1}}}}}}})
+	}
+	raw, err := json.Marshal(map[string]any{"aggregates": map[string]any{"bucket_0": map[string]any{"uniqueValueBuckets": entries}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := decodeOrderedJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := recordsAggregateQuery{recordsQueryPayload: recordsQueryPayload{View: &recordsView{}}}
+	if _, err := recordsAggregateFrames(recordObject(value), q, plan, nil, "A"); err != errRecordFrameSize {
+		t.Fatalf("expected frame budget error, got %v", err)
+	}
+}

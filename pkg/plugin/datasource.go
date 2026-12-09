@@ -136,16 +136,22 @@ func (d *Datasource) query(ctx context.Context, q backend.DataQuery, auth string
 			return backend.ErrDataResponse(http.StatusBadRequest, d.configErr.Error())
 		}
 		if model.Tab == "Records" {
-			var records *recordsAggregateQuery
+			var records recordsAggregateQuery
 			if len(model.Records) > 0 {
-				if err := json.Unmarshal(model.Records, &records); err != nil {
+				if err := json.Unmarshal(model.Records, &records.recordsQueryPayload); err != nil {
 					return backend.ErrDataResponse(http.StatusBadRequest, "Invalid Records query JSON")
 				}
+				switch records.Mode {
+				case "", "list":
+				case "aggregate":
+					if err := json.Unmarshal(model.Records, &records); err != nil {
+						return backend.ErrDataResponse(http.StatusBadRequest, "Invalid Records query JSON")
+					}
+				default:
+					return backend.ErrDataResponse(backend.StatusNotImplemented, "Unsupported Records query mode")
+				}
 			}
-			if records != nil && records.Mode != "" && records.Mode != "list" && records.Mode != "aggregate" {
-				return backend.ErrDataResponse(backend.StatusNotImplemented, "Unsupported Records query mode")
-			}
-			return d.queryRecords(ctx, auth, q, records)
+			return d.queryRecords(ctx, auth, q, &records)
 		}
 		if model.Tab == "Data Models" {
 			return d.queryDataModel(ctx, auth, q, model)

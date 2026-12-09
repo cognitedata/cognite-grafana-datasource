@@ -91,7 +91,10 @@ func TestRecordsListQueryData(t *testing.T) {
 		}
 	})
 	query := backend.DataQuery{RefID: "A", JSON: []byte(`{"tab":"Records","recordsQuery":{"view":{"space":"s","externalId":"v","version":"1","streamId":"one/two"},"columns":["externalId"],"limit":1,"timeFilterMode":"none"}}`)}
-	for range 2 {
+	for i := range 2 {
+		if i == 1 {
+			query.JSON = []byte(strings.Replace(string(query.JSON), `"columns":`, `"metrics":{},"buckets":false,"columns":`, 1))
+		}
 		resp, err := ds.QueryData(t.Context(), &backend.QueryDataRequest{Headers: map[string]string{"Authorization": "Bearer editor"}, Queries: []backend.DataQuery{query}})
 		if err != nil {
 			t.Fatal(err)

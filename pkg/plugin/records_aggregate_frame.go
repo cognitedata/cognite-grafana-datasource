@@ -70,7 +70,7 @@ func recordsAggregateFrames(raw *orderedObj, rq recordsAggregateQuery, plan *rec
 		}
 		rows++
 		if node != nil {
-			for _, name := range node.Keys {
+			for _, name := range jsPropertyOrder(node.Keys) {
 				if !strings.HasPrefix(name, "bucket_") && !seenMetrics[name] {
 					names = append(names, name)
 					seenMetrics[name] = true
@@ -88,19 +88,17 @@ func recordsAggregateFrames(raw *orderedObj, rq recordsAggregateQuery, plan *rec
 				if obj := recordObject(v); obj != nil {
 					s, id := stringProp(obj.Values["space"]), stringProp(obj.Values["externalId"])
 					if s != "" && id != "" {
-						tuple[i] = []string{s, id}
+						tuple[i] = []any{s, id}
 					}
 				}
 			}
-			encoded, err := json.Marshal(tuple)
-			if err != nil {
-				return err
-			}
-			remaining -= len(encoded)
-			if remaining < 0 {
+			encoded := jsTextBuffer{remaining: remaining}
+			writeActivityJSON(&encoded, tuple)
+			if encoded.exceeded {
 				return errRecordFrameSize
 			}
-			group = string(encoded)
+			remaining = encoded.remaining
+			group = encoded.String()
 		}
 		if _, ok := groups[group]; !ok {
 			if len(order) >= 10000 {
@@ -130,6 +128,7 @@ func recordsAggregateFrames(raw *orderedObj, rq recordsAggregateQuery, plan *rec
 		f := data.NewFrame("aggregates")
 		f.RefID = ref
 		var fieldLabels data.Labels
+		labelBytes := 0
 		display := ""
 		if histogram {
 			var parts []string
@@ -143,6 +142,9 @@ func recordsAggregateFrames(raw *orderedObj, rq recordsAggregateQuery, plan *rec
 				}
 				parts = append(parts, s)
 				fieldLabels[k] = s
+			}
+			for k, v := range fieldLabels {
+				labelBytes += len(k) + len(v)
 			}
 			display = strings.Join(parts, " · ")
 			if display != "" {
@@ -190,7 +192,7 @@ func recordsAggregateFrames(raw *orderedObj, rq recordsAggregateQuery, plan *rec
 			if u := recordObject(typ, "unit"); u != nil && !rq.HideUnitSuffix && m.Function != "count" {
 				title = withUnitSuffix(title, stringProp(u.Values["externalId"]), units)
 			}
-			remaining -= len(display) + len(title) + len(group)
+			remaining -= len(display) + len(title) + labelBytes
 			if remaining < 0 {
 				return nil, errRecordFrameSize
 			}
