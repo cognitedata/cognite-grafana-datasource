@@ -1,0 +1,51 @@
+[
+  {
+    "name": "distinct groups with the same display label and unsorted times",
+    "buckets": [{"kind":"uniqueValues","property":"asset"},{"kind":"timeHistogram","property":"createdTime"}],
+    "aggregates": {"bucket_0":{"uniqueValueBuckets":[
+      {"count":6,"value":{"space":"s","externalId":"a"},"aggregates":{"bucket_1":{"timeHistogramBuckets":[
+        {"count":4,"intervalStart":"2025-01-02T00:00:00Z","aggregates":{"count":{"count":4}}},
+        {"count":2,"intervalStart":"2025-01-01T00:00:00Z","aggregates":{"count":{"count":2}}}
+      ]}}},
+      {"count":3,"value":"s:a","aggregates":{"bucket_1":{"timeHistogramBuckets":[
+        {"count":3,"intervalStart":"2025-01-01T00:00:00Z","aggregates":{"count":{"count":3}}}
+      ]}}}
+    ]}},
+    "fields":[["time","count"],["time","count"]],
+    "columns":[[[1735689600000,1735776000000],[2,4]],[[1735689600000],[3]]]
+  },
+  {
+    "name":"table with timestamp sentinel and absent metric",
+    "buckets":[{"kind":"uniqueValues","property":"asset"}],
+    "aggregates":{"bucket_0":{"uniqueValueBuckets":[
+      {"count":2,"value":"a","aggregates":{"latest":{"max":0},"count":{"count":2}}},
+      {"count":1,"value":"b","aggregates":{"latest":{"max":"2025-01-01T00:00:00Z"}}}
+    ]}},
+    "fields":[["asset","latest","count"]],
+    "columns":[[["a","b"],[null,1735689600000],[2,null]]]
+  },
+  {
+    "name":"empty bucket collection",
+    "buckets":[{"kind":"uniqueValues","property":"asset"}],
+    "aggregates":{"bucket_0":{"uniqueValueBuckets":[]}},
+    "fields":[[]],
+    "columns":[[]]
+  },
+  {
+    "name":"equivalent numeric keys form one series",
+    "buckets":[{"kind":"uniqueValues","property":"asset"},{"kind":"timeHistogram","property":"createdTime"}],
+    "aggregates":{"bucket_0":{"uniqueValueBuckets":[
+      {"value":1,"count":1,"aggregates":{"bucket_1":{"timeHistogramBuckets":[{"intervalStart":"2025-01-01T00:00:00Z","count":1,"aggregates":{"count":{"count":1}}}]}}},
+      {"value":1e0,"count":2,"aggregates":{"bucket_1":{"timeHistogramBuckets":[{"intervalStart":"2025-01-02T00:00:00Z","count":2,"aggregates":{"count":{"count":2}}}]}}}
+    ]}},
+    "fields":[["time","count"]],
+    "columns":[[[1735689600000,1735776000000],[1,2]]]
+  },
+  {
+    "name":"array index metric names precede ordinary names",
+    "buckets":[],
+    "aggregates":{"alpha":{"count":1},"10":{"count":2},"2":{"count":3},"01":{"count":4}},
+    "fields":[["2","10","alpha","01"]],
+    "columns":[[[3],[2],[1],[4]]]
+  }
+]
