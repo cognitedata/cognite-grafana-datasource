@@ -1,3 +1,4 @@
+import variableCases from '../../../testdata/backend-parity/synthetic-variables.json';
 import {
   composeExpression,
   countVariableMatches,
@@ -910,5 +911,35 @@ describe('toSyntheticGranularity', () => {
         /Synthetic time series don't support the granularity/
       );
     }
+  });
+});
+
+describe('shared synthetic variable grammar', () => {
+  it.each(variableCases.definitions)('validates the definition "$input"', ({ input, others, issue }) => {
+    expect(validateVariableName(input, others)).toBe(issue || null);
+  });
+
+  it('reserves every expression function', () => {
+    expect([...RESERVED_VARIABLE_NAMES].sort()).toEqual([...variableCases.reserved].sort());
+  });
+
+  it.each(variableCases.variables)('parses the reference %s', name => {
+    expect(parseExpression(name)).toEqual({ type: 'var', name });
+  });
+
+  it.each(variableCases.templates)('preserves the template %s', name => {
+    expect(parseExpression(name)).toEqual({ type: 'var', name, template: true });
+  });
+
+  it('accepts a literal trailing backslash in a regex map argument', () => {
+    expect(() => parseExpression(String.raw`map(A,[{name=~'x\'}],[1],0)`)).not.toThrow();
+  });
+
+  it.each(['[[pump]]', '$pump', '${pump:raw}'])('parses %s at the group nesting limit', token => {
+    expect(() => parseExpression('('.repeat(64) + token + ')'.repeat(64))).not.toThrow();
+  });
+
+  it.each(variableCases.invalid)('rejects the malformed reference %s', input => {
+    expect(() => parseExpression(input)).toThrow();
   });
 });
