@@ -91,22 +91,29 @@ func (p *recordPaths) property(prop string) ([]string, error) {
 	return []string{p.space, p.viewKey, prop}, nil
 }
 
+func finiteRecordNumber(value string) (float64, bool) {
+	// Number() accepts unsigned binary, octal and hexadecimal integers as well as decimal literals.
+	if len(value) > 2 && value[0] == '0' && strings.ContainsRune("xXoObB", rune(value[1])) && !strings.Contains(value, "_") {
+		if n, ok := new(big.Int).SetString(value, 0); ok {
+			f, _ := n.Float64()
+			if !math.IsInf(f, 0) {
+				return f, true
+			}
+		}
+	} else if recordDecimal.MatchString(value) {
+		if f, _ := strconv.ParseFloat(value, 64); !math.IsInf(f, 0) {
+			return f, true
+		}
+	}
+	return 0, false
+}
+
 func coerceRecordFilterValue(raw, propType, propName string) (any, error) {
 	value := trimJSSpace(raw)
 	switch propType {
 	case "int32", "int64", "float32", "float64":
-		// Number() accepts unsigned binary, octal and hexadecimal integers as well as decimal literals.
-		if len(value) > 2 && value[0] == '0' && strings.ContainsRune("xXoObB", rune(value[1])) && !strings.Contains(value, "_") {
-			if n, ok := new(big.Int).SetString(value, 0); ok {
-				f, _ := n.Float64()
-				if !math.IsInf(f, 0) {
-					return f, nil
-				}
-			}
-		} else if recordDecimal.MatchString(value) {
-			if f, _ := strconv.ParseFloat(value, 64); !math.IsInf(f, 0) {
-				return f, nil
-			}
+		if n, ok := finiteRecordNumber(value); ok {
+			return n, nil
 		}
 	case "boolean":
 		return strings.EqualFold(value, "true"), nil
@@ -344,12 +351,19 @@ func buildRecordsFilterRequest(rq recordsQueryPayload, win *recordTimeWindow) (m
 		req["targetUnits"] = tu
 	}
 	// Include JSON escaping, fixed fields and all user values in the final limit.
-	encoded, err := json.Marshal(req)
-	if err != nil {
+	if err := checkRecordsRequestSize(req); err != nil {
 		return nil, nil, err
 	}
-	if len(encoded) > maxQueryPayloadBytes {
-		return nil, nil, errRecordsRequestSize
-	}
 	return req, warnings, nil
+}
+
+func checkRecordsRequestSize(req map[string]any) error {
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if len(encoded) > maxQueryPayloadBytes {
+		return errRecordsRequestSize
+	}
+	return nil
 }

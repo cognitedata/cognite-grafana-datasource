@@ -1,0 +1,73 @@
+[
+  {
+    "name":"grouped histogram over a resolved window",
+    "query":{
+      "view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},
+      "metrics":[{"name":" average ","function":"avg","property":"v"},{"name":"average","function":"sum","property":"v"}],
+      "buckets":[{"kind":"uniqueValues","property":"site","size":10001},{"kind":"uniqueValues","property":""},{"kind":"timeHistogram","property":"observed","interval":"2w"}],
+      "filters":[{"property":"space","operator":"equals","value":"s"}],"unitSystem":"SI"
+    },
+    "range":[0,1000],"points":200,
+    "body":{
+      "includeTyping":true,"lastUpdatedTime":{"gte":0,"lte":1000},
+      "aggregates":{"bucket_0":{"uniqueValues":{"property":["s","Reading/1","site"],"size":10000,"aggregates":{"bucket_1":{"timeHistogram":{"property":["s","Reading/1","observed"],"fixedInterval":"14d","aggregates":{"average":{"avg":{"property":["s","Reading/1","v"]}}}}}}}}},
+      "filter":{"and":[{"equals":{"property":["space"],"value":"s"}},{"range":{"property":["s","Reading/1","observed"],"gte":"1970-01-01T00:00:00.000Z","lte":"1970-01-01T00:00:01.000Z"}}]},
+      "targetUnits":{"unitSystemName":"SI"}
+    },
+    "warnings":["Metric \"average\" was skipped: names must be unique."],"metricNames":["average"]
+  },
+  {
+    "name":"fallback count and unbounded histogram use dashboard resolution",
+    "query":{
+      "view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},
+      "timeFilterMode":"none","metrics":[{"name":"bucket_x","function":"count"},{"name":"x","function":"min"}],
+      "buckets":[{"property":"createdTime","kind":"timeHistogram","interval":"nonsense"}]
+    },
+    "range":[0,60000],"points":60,
+    "body":{"includeTyping":true,"aggregates":{"bucket_0":{"timeHistogram":{"property":["createdTime"],"fixedInterval":"1s","aggregates":{"count":{"count":{}}}}}}},
+    "warnings":["Metric \"bucket_x\" was skipped: \"bucket_\" is a reserved prefix.","Metric \"x\" was skipped: min requires a property.","Interval \"nonsense\" is not a valid fixed interval. Using 1s (auto) instead."],"metricNames":["count"]
+  },
+  {
+    "name":"ungrouped metrics",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"timeFilterMode":"none","metrics":[{"name":"count","function":"count"},{"name":"last","function":"max","property":"lastUpdatedTime"}]},
+    "range":[0,60000],"points":100,
+    "body":{"includeTyping":true,"aggregates":{"count":{"count":{}},"last":{"max":{"property":["lastUpdatedTime"]}}}},
+    "warnings":[],"metricNames":["count","last"]
+  },
+  {
+    "name":"stored bucket size 25",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"timeFilterMode":"none","metrics":[{"name":"__proto__","function":"avg","property":"v"}],"buckets":[{"kind":"uniqueValues","property":"space","size":"25"}]},
+    "range":[0,60000],
+    "points":60,
+    "body":{"includeTyping":true,"aggregates":{"bucket_0":{"uniqueValues":{"property":["space"],"size":25,"aggregates":{"count":{"count":{}}}}}}},
+    "warnings":["Metric \"__proto__\" was skipped: \"__proto__\" is a reserved metric name."],
+    "metricNames":["count"]
+  },
+  {
+    "name":"stored bucket size bad",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"timeFilterMode":"none","metrics":[{"name":"__proto__","function":"avg","property":"v"}],"buckets":[{"kind":"uniqueValues","property":"space","size":"bad"}]},
+    "range":[0,60000],
+    "points":60,
+    "body":{"includeTyping":true,"aggregates":{"bucket_0":{"uniqueValues":{"property":["space"],"size":10,"aggregates":{"count":{"count":{}}}}}}},
+    "warnings":["Metric \"__proto__\" was skipped: \"__proto__\" is a reserved metric name."],
+    "metricNames":["count"]
+  },
+  {
+    "name":"oversized interval 1000000000000000000000ms",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"timeFilterMode":"none","metrics":[],"buckets":[{"kind":"timeHistogram","property":"createdTime","interval":"1000000000000000000000ms"}]},
+    "range":[0,60000],
+    "points":60,
+    "body":{"includeTyping":true,"aggregates":{"bucket_0":{"timeHistogram":{"property":["createdTime"],"fixedInterval":"1s","aggregates":{"count":{"count":{}}}}}}},
+    "warnings":["Interval \"1000000000000000000000ms\" is not a valid fixed interval. Using 1s (auto) instead."],
+    "metricNames":["count"]
+  },
+  {
+    "name":"oversized interval 10000000000000000000y",
+    "query":{"view":{"space":"s","externalId":"Reading","version":"1","streamId":"events"},"timeFilterMode":"none","metrics":[],"buckets":[{"kind":"timeHistogram","property":"createdTime","interval":"10000000000000000000y"}]},
+    "range":[0,60000],
+    "points":60,
+    "body":{"includeTyping":true,"aggregates":{"bucket_0":{"timeHistogram":{"property":["createdTime"],"fixedInterval":"1s","aggregates":{"count":{"count":{}}}}}}},
+    "warnings":["Interval \"10000000000000000000y\" is not a valid fixed interval. Using 1s (auto) instead."],
+    "metricNames":["count"]
+  }
+]
