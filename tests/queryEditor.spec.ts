@@ -1,11 +1,17 @@
 import { expect, PluginFixture } from '@grafana/plugin-e2e';
-import { Page } from 'playwright';
+import { Locator, Page } from 'playwright';
 import { waitForQueriesToFinish } from '../playwright/fixtures/waitForQueriesToFinish';
 import { refreshPanel } from '../playwright/fixtures/refreshPanel';
 import { test } from '../playwright/fixtures/patchNavigationStrategy';
 import { addPanel as addPanelHelper } from '../playwright/fixtures/addPanel';
 import { isCdfResponse } from '../playwright/fixtures/isCdfResponse';
 import semver from 'semver';
+
+function addQueryButton(page: Page, grafanaVersion: string, legacyButton: Locator) {
+  return semver.gte(grafanaVersion, '13.4.0')
+    ? page.getByRole('button', { name: 'Add query', exact: true })
+    : legacyButton;
+}
 
 const expectedTs = [
   '59.9139-10.7522-current.clouds',
@@ -205,8 +211,11 @@ test('"Timeseries custom query" multiple ts OK', async ({ selectors, readProvisi
 
   await panelEditPage.setVisualization('Table');
 
+  const addQuery = addQueryButton(page, grafanaVersion, panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.addQuery));
   for (const [index, tsExternalId] of tsExternalIds.entries()) {
-    await panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.addQuery).click();
+    if (index > 0) {
+      await addQuery.click();
+    }
     const editorRow = panelEditPage.getQueryEditorRow(panels[index]);
 
     await editorRow.getByText('Time series custom query').click();
@@ -229,11 +238,13 @@ test('"Timeseries custom query" multiple ts OK', async ({ selectors, readProvisi
   await waitForQueriesToFinish(page);
   await expect(refreshPanel(panelEditPage, page, grafanaVersion, { waitForResponsePredicateCallback: isCdfResponse('/timeseries/synthetic/query') })).toBeOK();
 
-  // Grafana renamed this tab across versions; use a resilient role-based selector
-  await page.getByRole('tab', { name: /Transform/ }).click();
-
-  if (semver.gte(grafanaVersion, '10.2.0')) {
-    await page.getByTestId('data-testid add transformation button').click();
+  if (semver.gte(grafanaVersion, '13.4.0')) {
+    await page.getByRole('button', { name: 'Add transformation', exact: true }).click();
+  } else {
+    await page.getByRole('tab', { name: /Transform/ }).click();
+    if (semver.gte(grafanaVersion, '10.2.0')) {
+      await page.getByTestId('data-testid add transformation button').click();
+    }
   }
 
   await page.getByRole('button', { name: 'Join by field' }).click();
@@ -587,9 +598,10 @@ test('"CogniteTimeSeries" multiple queries work', async ({ selectors, readProvis
   const panelEditPage = await addPanelHelper(dashboardPage, page, grafanaVersion);
   await panelEditPage.datasource.set(ds.name);
 
+  const addQuery = addQueryButton(page, grafanaVersion, panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.addQuery));
   for (const [index, searchTerm] of searchTerms.entries()) {
     if (index > 0) {
-      await panelEditPage.getByGrafanaSelector(selectors.components.QueryTab.addQuery).click();
+      await addQuery.click();
     }
 
     const queryLetter = String.fromCharCode(65 + index);
