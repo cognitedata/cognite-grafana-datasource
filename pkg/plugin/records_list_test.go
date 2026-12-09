@@ -108,9 +108,9 @@ func TestRecordsListQueryData(t *testing.T) {
 	if streamCalls != 1 {
 		t.Errorf("expected one cached stream lookup, got %d", streamCalls)
 	}
-	query.JSON = []byte(`{"tab":"Records","recordsQuery":{"mode":"aggregate"}}`)
+	query.JSON = []byte(`{"tab":"Records","recordsQuery":{"mode":"unknown"}}`)
 	if got := ds.query(t.Context(), query, ""); got.Status != backend.StatusNotImplemented {
-		t.Errorf("unexpected aggregate response: %+v", got)
+		t.Errorf("unexpected mode response: %+v", got)
 	}
 }
 

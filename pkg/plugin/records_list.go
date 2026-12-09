@@ -77,7 +77,7 @@ func recordsWindow(rq *recordsQueryPayload, dashboard recordTimeWindow, stream r
 	return &window, warnings
 }
 
-func (d *Datasource) queryRecordsList(ctx context.Context, auth string, q backend.DataQuery, rq *recordsQueryPayload) backend.DataResponse {
+func (d *Datasource) queryRecords(ctx context.Context, auth string, q backend.DataQuery, rq *recordsAggregateQuery) backend.DataResponse {
 	if rq == nil || rq.View == nil || rq.View.StreamID == "" {
 		return backend.DataResponse{}
 	}
@@ -91,7 +91,8 @@ func (d *Datasource) queryRecordsList(ctx context.Context, auth string, q backen
 	if err != nil {
 		warnings = append(warnings, "Couldn't read the stream's limits, so the time window isn't checked against them: "+errorResponse(err).Error.Error())
 	}
-	window, notes := recordsWindow(rq, recordTimeWindow{q.TimeRange.From.UnixMilli(), q.TimeRange.To.UnixMilli()}, stream, time.Now().UnixMilli())
+	dashboard := recordTimeWindow{q.TimeRange.From.UnixMilli(), q.TimeRange.To.UnixMilli()}
+	window, notes := recordsWindow(&rq.recordsQueryPayload, dashboard, stream, time.Now().UnixMilli())
 	warnings = append(warnings, notes...)
 	units, err := d.getCogniteUnitIndex(ctx, auth)
 	if err != nil {
@@ -101,13 +102,39 @@ func (d *Datasource) queryRecordsList(ctx context.Context, auth string, q backen
 		resp.Frames = attachWarningsToFrames(q.RefID, resp.Frames, warnings)
 		return resp
 	}
-	body, notes, err := buildRecordsFilterRequest(*rq, window)
-	if err != nil {
+	requestError := func(err error) backend.DataResponse {
 		status := http.StatusBadRequest
 		if errors.Is(err, errRecordsRequestSize) {
 			status = http.StatusRequestEntityTooLarge
 		}
 		return finish(backend.ErrDataResponse(backend.Status(status), err.Error()))
+	}
+	if rq.Mode == "aggregate" {
+		plan, err := planRecordsAggregate(*rq, window, dashboard, q.MaxDataPoints)
+		if err != nil {
+			return requestError(err)
+		}
+		warnings = append(warnings, plan.Warnings...)
+		var raw json.RawMessage
+		if err := d.client.Do(ctx, auth, http.MethodPost, path+"/records/aggregate", nil, plan.Body, &raw); err != nil {
+			return finish(errorResponse(err))
+		}
+		value, err := decodeOrderedJSON(raw)
+		if err != nil {
+			return finish(errorResponse(err))
+		}
+		frames, err := recordsAggregateFrames(recordObject(value), *rq, plan, units, q.RefID)
+		if errors.Is(err, errRecordFrameSize) {
+			return finish(backend.ErrDataResponse(http.StatusRequestEntityTooLarge, err.Error()))
+		}
+		if err != nil {
+			return finish(errorResponse(err))
+		}
+		return finish(backend.DataResponse{Frames: frames})
+	}
+	body, notes, err := buildRecordsFilterRequest(rq.recordsQueryPayload, window)
+	if err != nil {
+		return requestError(err)
 	}
 	warnings = append(warnings, notes...)
 	var res struct {
@@ -117,7 +144,7 @@ func (d *Datasource) queryRecordsList(ctx context.Context, auth string, q backen
 	if err := d.client.Do(ctx, auth, http.MethodPost, path+"/records/filter", nil, body, &res); err != nil {
 		return finish(errorResponse(err))
 	}
-	frame, err := recordsListFrame(res.Items, res.Typing, rq, units)
+	frame, err := recordsListFrame(res.Items, res.Typing, &rq.recordsQueryPayload, units)
 	if err != nil {
 		if errors.Is(err, errRecordFrameSize) {
 			return finish(backend.ErrDataResponse(http.StatusRequestEntityTooLarge, err.Error()))

@@ -1,3 +1,4 @@
+import aggregateFrameCases from '../../testdata/backend-parity/records-aggregate-frames.json';
 import { FieldType } from '@grafana/data';
 import {
   buildFilter,
@@ -1751,5 +1752,17 @@ describe('records response conversion', () => {
 
     // The bucket also reports count: 2737 — it must not surface as a second column
     expect(frames[0].fields.map((f) => f.name)).toEqual(['time', 'count']);
+  });
+});
+
+describe('shared Records aggregate frame fixtures', () => {
+  it.each(aggregateFrameCases)('$name', ({ buckets, aggregates, fields, columns }) => {
+    const metrics: RecordsQuery['metrics'] = [
+      { name: 'latest', function: 'max', property: 'createdTime' },
+      { name: 'count', function: 'count' },
+    ];
+    const frames = recordsAggregateToDataFrames({ aggregates }, baseQuery({ mode: 'aggregate', buckets: buckets as RecordsQuery['buckets'], metrics }), 'A');
+    expect(frames.map(frame => frame.fields.map(field => field.name))).toEqual(fields);
+    expect(frames.map(frame => frame.fields.map(field => Array.from(field.values)))).toEqual(columns);
   });
 });
