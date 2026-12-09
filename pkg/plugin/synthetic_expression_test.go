@@ -50,20 +50,32 @@ func TestSyntheticVariableGrammar(t *testing.T) {
 	}
 }
 
-func TestSyntheticExpressionBounds(t *testing.T) {
-	for _, tc := range []struct {
-		input string
-		valid bool
-	}{
-		{strings.Repeat("é", maxSyntheticExpressionBytes/2), true},
-		{strings.Repeat("é", maxSyntheticExpressionBytes/2) + "x", false},
-		{strings.Repeat("(", 64) + "A" + strings.Repeat(")", 64), true},
-		{strings.Repeat("[", 65) + strings.Repeat("]", 65), false},
-		{`map(A, ["a\"["], ['}'], 0)`, true},
-		{`A + ([)]`, false}, {`")`, false}, {")(", false}, {`("x`, false},
-	} {
-		if err := validateSyntheticExpressionBounds(tc.input); (err == nil) != tc.valid {
-			t.Errorf("size %d, expected valid=%t: %v", len(tc.input), tc.valid, err)
+func TestSyntheticExpressionSize(t *testing.T) {
+	limit := strings.Repeat("é", maxSyntheticExpressionBytes/2)
+	if err := validateSyntheticExpressionSize(limit); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateSyntheticExpressionSize(limit + "x"); err == nil {
+		t.Fatal("accepted oversized expression")
+	}
+}
+
+func TestSyntheticExpressionDepth(t *testing.T) {
+	var depth syntheticExpressionDepth
+	for i := 0; i < maxSyntheticExpressionDepth; i++ {
+		child, err := depth.descend()
+		if err != nil || int(child) != i+1 {
+			t.Fatalf("level %d: %d, %v", i+1, child, err)
+		}
+		depth = child
+	}
+	if _, err := depth.descend(); err == nil {
+		t.Fatal("accepted a 65th nested production")
+	}
+	for _, leaf := range []string{"[[pump]]", "$pump", "${pump:raw}"} {
+		ref, ok := readSyntheticReference(leaf)
+		if !ok || ref.Name != leaf || !ref.Template {
+			t.Errorf("expected a single template token for %q", leaf)
 		}
 	}
 }

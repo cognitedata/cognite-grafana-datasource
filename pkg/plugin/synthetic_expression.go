@@ -97,51 +97,21 @@ func syntheticWordEnd(input string, start int) int {
 	return len(input)
 }
 
-// Check the byte and recursion budgets before descending into functions or map
-// literals. Delimiters inside quoted strings are data, including escaped quotes.
-func validateSyntheticExpressionBounds(input string) error {
+// Check the raw byte budget before tokenization.
+func validateSyntheticExpressionSize(input string) error {
 	if len(input) > maxSyntheticExpressionBytes {
 		return errors.New("Expression exceeds 32 KiB")
 	}
-	var closers [maxSyntheticExpressionDepth]byte
-	depth := 0
-	var quote byte
-	for i := 0; i < len(input); i++ {
-		c := input[i]
-		if quote != 0 {
-			if c == '\\' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		var close byte
-		switch c {
-		case '\'', '"':
-			quote = c
-		case '(':
-			close = ')'
-		case '[':
-			close = ']'
-		case '{':
-			close = '}'
-		case ')', ']', '}':
-			if depth == 0 || closers[depth-1] != c {
-				return fmt.Errorf("Unexpected delimiter %q at byte %d", c, i)
-			}
-			depth--
-		}
-		if close != 0 {
-			if depth == len(closers) {
-				return errors.New("Expression nesting exceeds 64 levels")
-			}
-			closers[depth] = close
-			depth++
-		}
-	}
-	if depth != 0 || quote != 0 {
-		return errors.New("Unexpected end of input")
-	}
 	return nil
+}
+
+// Each recursive grammar production passes its child depth by value. Sibling
+// productions reuse the parent depth. References and quoted values are leaves.
+type syntheticExpressionDepth uint8
+
+func (depth syntheticExpressionDepth) descend() (syntheticExpressionDepth, error) {
+	if depth >= maxSyntheticExpressionDepth {
+		return depth, errors.New("Expression nesting exceeds 64 levels")
+	}
+	return depth + 1, nil
 }

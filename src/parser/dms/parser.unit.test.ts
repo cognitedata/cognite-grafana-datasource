@@ -931,6 +931,14 @@ describe('shared synthetic variable grammar', () => {
     expect(parseExpression(name)).toEqual({ type: 'var', name, template: true });
   });
 
+  it('accepts a literal trailing backslash in a regex map argument', () => {
+    expect(() => parseExpression(String.raw`map(A,[{name=~'x\'}],[1],0)`)).not.toThrow();
+  });
+
+  it.each(['[[pump]]', '$pump', '${pump:raw}'])('parses %s at the group nesting limit', token => {
+    expect(() => parseExpression('('.repeat(64) + token + ')'.repeat(64))).not.toThrow();
+  });
+
   it.each(variableCases.invalid)('rejects the malformed reference %s', input => {
     expect(() => parseExpression(input)).toThrow();
   });
