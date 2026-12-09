@@ -202,7 +202,7 @@ export interface RecordsAggregateResultNode {
   sum?: number;
   // Bucket results
   uniqueValueBuckets?: Array<{
-    value: string | number | boolean;
+    value: string | number | boolean | { space: string; externalId: string };
     count: number;
     aggregates?: Record<string, RecordsAggregateResultNode>;
   }>;
