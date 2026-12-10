@@ -1,3 +1,4 @@
+import expressionCases from '../../../testdata/backend-parity/synthetic-expressions.json';
 import variableCases from '../../../testdata/backend-parity/synthetic-variables.json';
 import {
   composeExpression,
@@ -96,6 +97,14 @@ describe('synthetic request helpers', () => {
 });
 
 describe('expression grammar', () => {
+  it.each(expressionCases)('matches the shared grammar fixture for $input', ({ input, composed }) => {
+    if (composed === undefined) {
+      expect(() => parseExpression(input)).toThrow();
+    } else {
+      expect(composeExpression(parseExpression(input))).toBe(composed);
+    }
+  });
+
   const roundTrip = [
     'A',
     'A * 2',

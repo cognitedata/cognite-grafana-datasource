@@ -1,0 +1,120 @@
+[
+  {
+    "input": "A",
+    "composed": "A"
+  },
+  {
+    "input": "B-avg(A)+B*C",
+    "composed": "B - avg(A) + B * C"
+  },
+  {
+    "input": "((A+B)*2)/pump_2",
+    "composed": "((A + B) * 2) / pump_2"
+  },
+  {
+    "input": "sum(A, pow(B,2), on_error(C,0))",
+    "composed": "sum(A, pow(B, 2), on_error(C, 0))"
+  },
+  {
+    "input": "-A+pi()",
+    "composed": " - A + pi()"
+  },
+  {
+    "input": "-1",
+    "composed": "-1"
+  },
+  {
+    "input": "--1",
+    "composed": " - -1"
+  },
+  {
+    "input": "1.0e-7*001",
+    "composed": "1e-7 * 1"
+  },
+  {
+    "input": "A*$factor+[[offset]]+${scale:raw}",
+    "composed": "A * $factor + [[offset]] + ${scale:raw}"
+  },
+  {
+    "input": "map(A, ['on'], [1], 0)",
+    "composed": "map(A, [\"on\"], [1], 0)"
+  },
+  {
+    "input": "map(A,[{unit.externalId^=\"s\",v>=2}],[null],1e40)",
+    "composed": "map(A, [{unit.externalId^=\"s\", v>=2}], [null], 1e+40)"
+  },
+  {
+    "input": "map(A,[{name=~'x\\'}],[1],0)",
+    "composed": "map(A, [{name=~\"x\\\\\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[\"\\ud83d\\ude00\",\"\\ud800\",\"<&>\"],[0,1,2],0)",
+    "composed": "map(A, [\"\ud83d\ude00\", \"\\ud800\", \"<&>\"], [0, 1, 2], 0)"
+  },
+  {
+    "input": "map(A,[[]],[{}],0)",
+    "composed": "map(A, [[]], [{}], 0)"
+  },
+  {
+    "input": "map(A,[$mode],[[1,2]],-1)",
+    "composed": "map(A, [\"$mode\"], [[1, 2]], -1)"
+  },
+  {
+    "input": "map(A,[[[mode]]],[1],0)",
+    "composed": "map(A, [\"[[mode]]\"], [1], 0)"
+  },
+  {
+    "input": "map(A,[true,false],[1,0],0)",
+    "composed": "map(A, [true, false], [1, 0], 0)"
+  },
+  {
+    "input": "map(A,[],[],1e999)",
+    "composed": "map(A, [], [], null)"
+  },
+  {
+    "input": "1e999",
+    "composed": "Infinity"
+  },
+  {
+    "input": "sin( A)"
+  },
+  {
+    "input": "pi ( )"
+  },
+  {
+    "input": "pow(A)"
+  },
+  {
+    "input": "sum()"
+  },
+  {
+    "input": "A +"
+  },
+  {
+    "input": "ts{name=\"x\"}"
+  },
+  {
+    "input": "A B"
+  },
+  {
+    "input": "map(A, [1,], [2], 0)"
+  },
+  {
+    "input": "map(A,[{p^=true}],[1],0)"
+  },
+  {
+    "input": "map(A, [\"x\"], [1], x)"
+  },
+  {
+    "input": "-1 + -2 + -3",
+    "composed": " - 1 +  - 2 + -3"
+  },
+  {
+    "input": "sum(-1, -2)",
+    "composed": "sum( - 1, -2)"
+  },
+  {
+    "input": "A*-1",
+    "composed": "A * -1"
+  }
+]
