@@ -223,6 +223,7 @@ func (p *syntheticParser) element(depth syntheticExpressionDepth) (syntheticTerm
 	if err != nil {
 		return syntheticTerm{}, err
 	}
+	argStart := p.pos
 	first, err := p.expression(child)
 	if err != nil {
 		return syntheticTerm{}, err
@@ -244,12 +245,13 @@ func (p *syntheticParser) element(depth syntheticExpressionDepth) (syntheticTerm
 		for i := 0; ; i++ {
 			more := p.comma()
 			arg := &term.args[i]
-			if (i == 0 || more) && len(*arg) == 1 && strings.HasPrefix((*arg)[0].text, "-") {
+			if (i == 0 || more) && len(*arg) == 1 && p.input[argStart] == '-' {
 				splitSyntheticSign(arg)
 			}
 			if !more {
 				break
 			}
+			argStart = p.pos
 			next, err := p.expression(child)
 			if err != nil {
 				return syntheticTerm{}, err

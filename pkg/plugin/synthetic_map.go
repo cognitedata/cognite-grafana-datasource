@@ -80,11 +80,20 @@ func (p *syntheticParser) collection(depth syntheticExpressionDepth, object bool
 }
 
 func (p *syntheticParser) pair(depth syntheticExpressionDepth) (string, error) {
+	path, op, ok := p.pairHeader()
+	if !ok {
+		return "", p.syntax()
+	}
+	value, err := p.literal(depth, op)
+	return path + op + value, err
+}
+
+func (p *syntheticParser) pairHeader() (string, string, bool) {
 	start := p.pos
 	for {
 		end := syntheticWordEnd(p.input, p.pos)
 		if end == p.pos {
-			return "", p.syntax()
+			return "", "", false
 		}
 		p.pos = end
 		if !p.take(".") {
@@ -96,19 +105,47 @@ func (p *syntheticParser) pair(depth syntheticExpressionDepth) (string, error) {
 	for _, op := range []string{"!=", "=~", "!~", "^=", ">=", "<=", "=", "<", ">"} {
 		if p.take(op) {
 			p.space()
-			value, err := p.literal(depth, op)
-			return path + op + value, err
+			return path, op, true
 		}
 	}
-	return "", p.syntax()
+	return "", "", false
+}
+
+// A double-bracket token can also be two arrays enclosing a primitive.
+// Nearley selects the array interpretation at the end of a collection and
+// the template interpretation before a comma. Regex operands only allow strings.
+func (p syntheticParser) nestedLiteral(token string) bool {
+	if !strings.HasPrefix(token, "[[") {
+		return false
+	}
+	p.pos += len(token)
+	if p.spaced(",") {
+		return false
+	}
+	inner := token[2 : len(token)-2]
+	return inner == "true" || inner == "false" || inner == "null" || syntheticNumber.FindString(inner) == inner
+}
+
+// Probe the enclosing object without advancing the actual regex cursor.
+// A trailing backslash is legal when the quote ends a property value.
+func (p syntheticParser) endsRegexPair() bool {
+	p.pos++
+	if p.spaced("}") {
+		return p.spaced("]") || p.spaced(",") || p.spaced("}")
+	}
+	if !p.comma() {
+		return false
+	}
+	_, _, ok := p.pairHeader()
+	return ok
 }
 
 func (p *syntheticParser) literal(depth syntheticExpressionDepth, op string) (string, error) {
-	if ref, ok := readSyntheticReference(p.input[p.pos:]); ok && ref.Template {
+	regex := op == "=~" || op == "!~"
+	if ref, ok := readSyntheticReference(p.input[p.pos:]); ok && ref.Template && (regex || !p.nestedLiteral(ref.Name)) {
 		p.pos += len(ref.Name)
 		return strconv.Quote(ref.Name), nil
 	}
-	regex := op == "=~" || op == "!~"
 	if p.pos < len(p.input) && (p.input[p.pos] == '\'' || p.input[p.pos] == '"') {
 		return p.quoted(regex)
 	}
@@ -190,14 +227,9 @@ func (p *syntheticParser) quoted(regex bool) (string, error) {
 			next := p.input[p.pos]
 			if regex {
 				out.WriteString(`\\`)
-				// A backslash can itself be a regex character. A following quote
-				// can terminate the pattern at a property-pair boundary.
-				if next == quote {
-					tail := strings.TrimLeftFunc(p.input[p.pos+1:], isJSSpace)
-					if !strings.HasPrefix(tail, ",") && !strings.HasPrefix(tail, "}") {
-						p.pos++
-						writeSyntheticStringRune(&out, rune(next))
-					}
+				if next == quote && !p.endsRegexPair() {
+					p.pos++
+					writeSyntheticStringRune(&out, rune(next))
 				}
 				continue
 			}

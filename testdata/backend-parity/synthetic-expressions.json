@@ -116,5 +116,57 @@
   {
     "input": "A*-1",
     "composed": "A * -1"
+  },
+  {
+    "input": "map(A,[{name=~'a\\',b'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\',b\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'a\\'}b'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\'}b\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'x\\',other='foo'}],[1],0)",
+    "composed": "map(A, [{name=~\"x\\\\\", other=\"foo\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[[[1]]],[1],0)",
+    "composed": "map(A, [[[1]]], [1], 0)"
+  },
+  {
+    "input": "map(A,[[[true]]],[1],0)",
+    "composed": "map(A, [[[true]]], [1], 0)"
+  },
+  {
+    "input": "map(A,[[[null]]],[1],0)",
+    "composed": "map(A, [[[null]]], [1], 0)"
+  },
+  {
+    "input": "map(A,[[[1]],[[2]]],[1],0)",
+    "composed": "map(A, [\"[[1]]\", [[2]]], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~[[1]]}],[1],0)",
+    "composed": "map(A, [{name=~\"[[1]]\"}], [1], 0)"
+  },
+  {
+    "input": "avg(-0)",
+    "composed": "avg( - 0)"
+  },
+  {
+    "input": "avg(-0.0)",
+    "composed": "avg( - 0)"
+  },
+  {
+    "input": "-0",
+    "composed": "0"
+  },
+  {
+    "input": "sum(1,-0)",
+    "composed": "sum(1, 0)"
+  },
+  {
+    "input": "-0 + A",
+    "composed": " - 0 + A"
   }
 ]
