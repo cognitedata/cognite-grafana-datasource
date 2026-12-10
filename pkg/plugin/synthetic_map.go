@@ -21,7 +21,7 @@ func (p *syntheticParser) mapArguments(depth syntheticExpressionDepth) ([]string
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, list)
+		args = append(args, composeSyntheticLiteral(list))
 	}
 	if !p.comma() {
 		return nil, p.syntax()
@@ -40,52 +40,34 @@ func literalNumber(n float64) string {
 	return syntheticNumberText(n)
 }
 
-// Bracketed values and property-pair objects share the comma/closing rules
-// of src/parser/dms/pairs.ne.
-func (p *syntheticParser) collection(depth syntheticExpressionDepth, object bool) (string, error) {
-	child, err := depth.descend()
-	if err != nil {
-		return "", err
-	}
-	open, close := "[", "]"
-	if object {
-		open, close = "{", "}"
-	}
-	if p.spaced(close) {
-		return open + close, nil
-	}
-	var out strings.Builder
-	out.WriteString(open)
-	for {
-		var value string
-		if object {
-			value, err = p.pair(child)
-		} else {
-			value, err = p.literal(child, "=")
+// Map calls retain the JSON spelling of strings, including lone surrogates.
+func composeSyntheticLiteral(value any) string {
+	switch v := value.(type) {
+	case []any:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			parts[i] = composeSyntheticLiteral(item)
 		}
-		if err != nil {
-			return "", err
+		return "[" + strings.Join(parts, ", ") + "]"
+	case map[string]any:
+		return "{}"
+	case []syntheticFilterPair:
+		parts := make([]string, len(v))
+		for i, item := range v {
+			parts[i] = item.Path + item.Filter + composeSyntheticLiteral(item.Value)
 		}
-		out.WriteString(value)
-		if !p.comma() {
-			break
-		}
-		out.WriteString(", ")
+		return "{" + strings.Join(parts, ", ") + "}"
+	case json.RawMessage:
+		return string(v)
+	case float64:
+		return literalNumber(v)
+	case bool:
+		return strconv.FormatBool(v)
+	case string:
+		return strconv.Quote(v)
+	default:
+		return "null"
 	}
-	if !p.spaced(close) {
-		return "", p.syntax()
-	}
-	out.WriteString(close)
-	return out.String(), nil
-}
-
-func (p *syntheticParser) pair(depth syntheticExpressionDepth) (string, error) {
-	path, op, ok := p.pairHeader()
-	if !ok {
-		return "", p.syntax()
-	}
-	value, err := p.literal(depth, op)
-	return path + op + value, err
 }
 
 func (p *syntheticParser) pairHeader() (string, string, bool) {
@@ -112,14 +94,15 @@ func (p *syntheticParser) pairHeader() (string, string, bool) {
 }
 
 // A double-bracket token can also be two arrays enclosing a primitive.
-// Nearley selects the array interpretation at the end of a collection and
-// the template interpretation before a comma. Regex operands only allow strings.
+// The two Nearley entry points resolve this ambiguity in opposite orders.
+// At a comma, filter.ne prefers an array and expression.ne prefers a token.
+// At the end of a collection, each grammar makes the opposite choice.
 func (p syntheticParser) nestedLiteral(token string) bool {
 	if !strings.HasPrefix(token, "[[") {
 		return false
 	}
 	p.pos += len(token)
-	if p.spaced(",") {
+	if p.spaced(",") != p.filter {
 		return false
 	}
 	inner := token[2 : len(token)-2]
@@ -130,6 +113,9 @@ func (p syntheticParser) nestedLiteral(token string) bool {
 // A trailing backslash is legal when the quote ends a property value.
 func (p syntheticParser) endsRegexPair() bool {
 	p.pos++
+	if p.pos == len(p.input) {
+		return p.filter
+	}
 	if p.spaced("}") {
 		return p.spaced("]") || p.spaced(",") || p.spaced("}")
 	}
@@ -140,14 +126,23 @@ func (p syntheticParser) endsRegexPair() bool {
 	return ok
 }
 
-func (p *syntheticParser) literal(depth syntheticExpressionDepth, op string) (string, error) {
+func (p *syntheticParser) literal(depth syntheticExpressionDepth, op string) (any, error) {
 	regex := op == "=~" || op == "!~"
 	if ref, ok := readSyntheticReference(p.input[p.pos:]); ok && ref.Template && (regex || !p.nestedLiteral(ref.Name)) {
 		p.pos += len(ref.Name)
-		return strconv.Quote(ref.Name), nil
+		return ref.Name, nil
 	}
 	if p.pos < len(p.input) && (p.input[p.pos] == '\'' || p.input[p.pos] == '"') {
-		return p.quoted(regex)
+		quoted, err := p.quoted(regex)
+		if err != nil {
+			return nil, err
+		}
+		if !p.filter {
+			return json.RawMessage(quoted), nil
+		}
+		var decoded string
+		err = json.Unmarshal([]byte(quoted), &decoded)
+		return decoded, err
 	}
 	if !regex {
 		if p.spaced("[") {
@@ -155,17 +150,20 @@ func (p *syntheticParser) literal(depth syntheticExpressionDepth, op string) (st
 		}
 		if op != "^=" {
 			if n, ok := p.number(); ok {
-				return literalNumber(n), nil
+				return n, nil
 			}
 		}
 		if op == "=" || op == "!=" {
 			if p.spaced("{") {
 				return p.collection(depth, true)
 			}
-			for _, v := range []string{"true", "false", "null"} {
-				if p.take(v) {
-					return v, nil
-				}
+			switch {
+			case p.take("true"):
+				return true, nil
+			case p.take("false"):
+				return false, nil
+			case p.take("null"):
+				return nil, nil
 			}
 		}
 	}
@@ -227,7 +225,9 @@ func (p *syntheticParser) quoted(regex bool) (string, error) {
 			next := p.input[p.pos]
 			if regex {
 				out.WriteString(`\\`)
-				if next == quote && !p.endsRegexPair() {
+				if next == quote && !p.embedded[p.pos] && p.endsRegexPair() {
+					p.alternatives = append(p.alternatives, p.pos)
+				} else if next == quote {
 					p.pos++
 					writeSyntheticStringRune(&out, rune(next))
 				}

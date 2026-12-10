@@ -168,5 +168,17 @@
   {
     "input": "-0 + A",
     "composed": " - 0 + A"
+  },
+  {
+    "input": "map(A,[{name=~'a\\',b=1'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\',b=1\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'a\\'},b'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\'},b\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'a\\'}]b'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\'}]b\"}], [1], 0)"
   }
 ]
