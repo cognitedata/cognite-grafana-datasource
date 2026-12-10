@@ -168,5 +168,37 @@
   {
     "input": "-0 + A",
     "composed": " - 0 + A"
+  },
+  {
+    "input": "map(A,[{name=~'a\\',b=1'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\',b=1\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'a\\'},b'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\'},b\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'a\\'}]b'}],[1],0)",
+    "composed": "map(A, [{name=~\"a\\\\'}]b\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'\\u002e*'}],[1],0)",
+    "composed": "map(A, [{name=~\".*\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name!~\"\\u002b+\"}],[1],0)",
+    "composed": "map(A, [{name!~\"++\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'\\u002e'}],[1],0)",
+    "composed": "map(A, [{name=~\"\\\\u002e\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'\\u002e.*'}],[1],0)",
+    "composed": "map(A, [{name=~\"\\\\u002e.*\"}], [1], 0)"
+  },
+  {
+    "input": "map(A,[{name=~'\\u002e\\u0041*'}],[1],0)",
+    "composed": "map(A, [{name=~\"\\\\u002eA*\"}], [1], 0)"
   }
 ]

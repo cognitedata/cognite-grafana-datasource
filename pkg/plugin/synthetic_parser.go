@@ -59,23 +59,57 @@ func (e syntheticExpr) writeTo(out *strings.Builder, replace func(syntheticTerm)
 }
 
 type syntheticParser struct {
-	input string
-	pos   int
+	input  string
+	pos    int
+	filter bool
+	// Positions at which a regex quote could instead be part of the pattern.
+	alternatives []int
+	embedded     map[int]bool
 }
 
 func parseSyntheticExpression(input string) (syntheticExpr, error) {
+	return parseSyntheticInput(input, false, func(p *syntheticParser) (syntheticExpr, error) { return p.expression(0) })
+}
+
+// A regex backslash can stand alone or escape the following quote. Prefer
+// closing at a pair boundary, then try the embedded quote if the remaining
+// grammar fails. Bound retries independently of nesting and input size.
+func parseSyntheticInput[T any](input string, filter bool, parse func(*syntheticParser) (T, error)) (T, error) {
+	var zero T
 	if err := validateSyntheticExpressionSize(input); err != nil {
-		return nil, err
+		return zero, err
 	}
-	p := syntheticParser{input: trimJSSpace(input)}
-	expr, err := p.expression(0)
-	if err != nil {
-		return nil, err
+	p := syntheticParser{input: trimJSSpace(input), filter: filter}
+	var firstErr error
+	const maxRetries = 32
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		p.pos = 0
+		p.alternatives = p.alternatives[:0]
+		result, err := parse(&p)
+		if err == nil && p.pos == len(p.input) {
+			return result, nil
+		}
+		if firstErr == nil {
+			if err == nil {
+				err = p.syntax()
+			}
+			firstErr = err
+		}
+		if len(p.alternatives) == 0 {
+			break
+		}
+		pos := p.alternatives[len(p.alternatives)-1]
+		if p.embedded == nil {
+			p.embedded = make(map[int]bool)
+		}
+		for later := range p.embedded {
+			if later > pos {
+				delete(p.embedded, later)
+			}
+		}
+		p.embedded[pos] = true
 	}
-	if p.pos != len(p.input) {
-		return nil, p.syntax()
-	}
-	return expr, nil
+	return zero, firstErr
 }
 
 func (p *syntheticParser) syntax() error {

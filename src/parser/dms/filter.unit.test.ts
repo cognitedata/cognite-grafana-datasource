@@ -1,3 +1,4 @@
+import filterCases from '../../../testdata/backend-parity/synthetic-filters.json';
 import {
   buildDmsFilter,
   parseFilter,
@@ -13,6 +14,14 @@ const view = { space: 'cdf_cdm', externalId: 'CogniteTimeSeries', version: 'v1' 
 const viewProp = (prop: string) => ['cdf_cdm', 'CogniteTimeSeries/v1', prop];
 
 describe('filter grammar', () => {
+  it.each(filterCases)('matches shared filter syntax for "$input"', ({ input, pairs }) => {
+    if (pairs === undefined) {
+      expect(() => parseFilter(input)).toThrow();
+    } else {
+      expect(parseFilter(input)).toEqual(pairs);
+    }
+  });
+
   const roundTrip = [
     'name="escaped \\" quote"',
     'name^="PT_"',
