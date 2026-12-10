@@ -117,7 +117,7 @@ func (p syntheticParser) endsRegexPair() bool {
 		return p.filter
 	}
 	if p.spaced("}") {
-		return p.spaced("]") || p.spaced(",") || p.spaced("}")
+		return (p.filter && p.pos == len(p.input)) || p.spaced("]") || p.spaced(",") || p.spaced("}")
 	}
 	if !p.comma() {
 		return false
@@ -183,6 +183,38 @@ func (p *syntheticParser) unicodeEscape() (uint16, bool) {
 	return uint16(n), true
 }
 
+// common.ne accepts both a literal backslash and a decoded Unicode escape
+// in a regex. Nearley reverses the order of these alternatives for each
+// following UTF-16 unit. The two entry grammars start in opposite orders.
+// Stop at the next ambiguous escape so consecutive lookaheads stay linear.
+func (p syntheticParser) keepRegexEscape(quote byte) bool {
+	odd := false
+	for p.pos < len(p.input) {
+		if p.take("\\") {
+			if _, ok := p.unicodeEscape(); ok {
+				return !odd
+			}
+			if p.pos < len(p.input) && p.input[p.pos] == quote {
+				if !p.embedded[p.pos] && p.endsRegexPair() {
+					return odd == p.filter
+				}
+				return !odd
+			}
+			odd = !odd
+			continue
+		}
+		if p.input[p.pos] == quote || p.input[p.pos] == '\n' {
+			break
+		}
+		r, n := utf8.DecodeRuneInString(p.input[p.pos:])
+		if r <= 0xffff {
+			odd = !odd
+		}
+		p.pos += n
+	}
+	return odd == p.filter
+}
+
 // Return the JSON.stringify spelling directly so isolated UTF-16 surrogates
 // survive a round trip even though Go strings normally contain UTF-8.
 func (p *syntheticParser) quoted(regex bool) (string, error) {
@@ -204,10 +236,15 @@ func (p *syntheticParser) quoted(regex bool) (string, error) {
 				return "", p.syntax()
 			}
 			if u, ok := p.unicodeEscape(); ok {
+				if regex && p.keepRegexEscape(quote) {
+					out.WriteString(`\\`)
+					out.WriteString(p.input[p.pos-5 : p.pos])
+					continue
+				}
 				r := rune(u)
 				if utf16.IsSurrogate(r) {
 					saved := p.pos
-					if p.take("\\") {
+					if !regex && p.take("\\") {
 						if low, ok := p.unicodeEscape(); ok {
 							r = utf16.DecodeRune(r, rune(low))
 						}

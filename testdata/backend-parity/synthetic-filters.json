@@ -26,5 +26,14 @@
   {"input":"x=[[1]]","pairs":[{"path":"x","filter":"=","value":"[[1]]"}]},
   {"input":"x=[[1]],y=2","pairs":[{"path":"x","filter":"=","value":[[1]]},{"path":"y","filter":"=","value":2}]},
   {"input":"x={a=[[1]]}","pairs":[{"path":"x","filter":"=","value":[{"path":"a","filter":"=","value":"[[1]]"}]}]},
-  {"input":"x=[[[1]],2]","pairs":[{"path":"x","filter":"=","value":[[[1]],2]}]}
+  {"input":"x=[[[1]],2]","pairs":[{"path":"x","filter":"=","value":[[[1]],2]}]},
+  {"input":"unit={name=~'x\\'}","pairs":[{"path":"unit","filter":"=","value":[{"path":"name","filter":"=~","value":"x\\"}]}]},
+  {"input":"unit={name!~\"x\\\" }","pairs":[{"path":"unit","filter":"=","value":[{"path":"name","filter":"!~","value":"x\\"}]}]},
+  {"input":"name=~'\\u002e*'","pairs":[{"path":"name","filter":"=~","value":"\\u002e*"}]},
+  {"input":"name!~\"\\u002b+\"","pairs":[{"path":"name","filter":"!~","value":"\\u002b+"}]},
+  {"input":"name=~'\\u002e'","pairs":[{"path":"name","filter":"=~","value":"."}]},
+  {"input":"name=~'\\u002e.*'","pairs":[{"path":"name","filter":"=~","value":"..*"}]},
+  {"input":"name=~'\\u002e\\u0041*'","pairs":[{"path":"name","filter":"=~","value":"\\u002e\\u0041*"}]},
+  {"input":"name=~'\\u002e😀'","pairs":[{"path":"name","filter":"=~","value":".😀"}]},
+  {"input":"name='\\u002e*'","pairs":[{"path":"name","filter":"=","value":".*"}]}
 ]
