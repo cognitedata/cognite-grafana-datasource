@@ -259,7 +259,8 @@ func (c *Client) request(ctx context.Context, forwarded, method, path string, qu
 			req.Header.Set("Content-Encoding", "gzip")
 		}
 		req.Header.Set("x-cdp-sdk", "CogniteGrafanaDatasource:"+c.version)
-		req.Header.Set("x-cdp-app", "Cognite Grafana Datasource")
+		// Keep backend traffic distinct from the existing frontend proxy routes.
+		req.Header.Set("x-cdp-app", "Cognite Grafana Datasource (Go)")
 		res, data, err := c.doAndRead(req, maxResponseBytes)
 		if err != nil {
 			if ctx.Err() != nil {

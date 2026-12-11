@@ -82,6 +82,9 @@ func TestClientCredentialsCacheAndRefresh(t *testing.T) {
 	var rejectFirst atomic.Bool
 	client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/token" {
+			if r.Header.Get("x-cdp-app") != "" {
+				t.Error("CDF application header sent to token endpoint")
+			}
 			if r.Header.Get("Authorization") != "" {
 				t.Error("user authorization leaked to token endpoint")
 			}
@@ -98,6 +101,9 @@ func TestClientCredentialsCacheAndRefresh(t *testing.T) {
 		}
 		if r.URL.Path != "/api/v1/projects/test-project/models/instances/list" {
 			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if got := r.Header.Get("x-cdp-app"); got != "Cognite Grafana Datasource (Go)" {
+			t.Errorf("unexpected CDF application header %q", got)
 		}
 		if rejectFirst.Load() && r.Header.Get("Authorization") == "Bearer token-1" {
 			w.WriteHeader(401)
