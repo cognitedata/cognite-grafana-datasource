@@ -27,7 +27,7 @@ type syntheticVariable struct {
 	Mode             string                     `json:"mode"`
 	Instance         *syntheticVariableInstance `json:"instance,omitempty"`
 	Filter           string                     `json:"filter,omitempty"`
-	Aggregate        string                     `json:"aggregate,omitempty"`
+	Aggregate        *string                    `json:"aggregate,omitempty"`
 	TargetUnit       string                     `json:"targetUnit,omitempty"`
 	TargetUnitSystem string                     `json:"targetUnitSystem,omitempty"`
 }
@@ -55,7 +55,7 @@ func defaultSyntheticQuery() cdmSyntheticQuery {
 			{
 				Name:      "A",
 				Mode:      "instance",
-				Aggregate: "average",
+				Aggregate: new("average"),
 			},
 		},
 		Expression: "",
@@ -83,8 +83,12 @@ func normalizeCdmSyntheticQuery(raw json.RawMessage) cdmSyntheticQuery {
 	_ = json.Unmarshal(q.Variables, &rows)
 	out := cdmSyntheticQuery{Version: 2, View: view, Expression: expr, Variables: make([]syntheticVariable, len(rows))}
 	for i, rawRow := range rows {
-		var row syntheticVariable
-		_ = json.Unmarshal(rawRow, &row)
+		var saved struct {
+			syntheticVariable
+			Aggregate any `json:"aggregate"`
+		}
+		_ = json.Unmarshal(rawRow, &saved)
+		row := saved.syntheticVariable
 		row.Name = trimJSSpace(row.Name)
 		if row.Mode != "filter" {
 			row.Mode = "instance"
@@ -92,8 +96,9 @@ func normalizeCdmSyntheticQuery(raw json.RawMessage) cdmSyntheticQuery {
 		if row.Instance != nil && (row.Instance.Space == "" || row.Instance.ExternalID == "") {
 			row.Instance = nil
 		}
-		if row.Aggregate == "none" {
-			row.Aggregate = ""
+		// An explicit empty string must reach aggregate validation.
+		if agg, ok := saved.Aggregate.(string); ok && agg != "none" {
+			row.Aggregate = &agg
 		}
 		if row.TargetUnit != "" {
 			row.TargetUnitSystem = ""

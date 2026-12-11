@@ -51,6 +51,14 @@ func (d *Datasource) planSyntheticQuery(ctx context.Context, auth string, q cdmS
 	if usage.template != "" {
 		return nil, fmt.Errorf("Dashboard variable %s is not defined.", usage.template)
 	}
+	// Each combined occurrence needs at least one series, even before lookup.
+	minimum := 0
+	for _, name := range usage.names {
+		minimum += usage.direct[name] + usage.combined[name]
+	}
+	if minimum > syntheticReferencesPerRequest {
+		return nil, fmt.Errorf("The expression requires at least %d time series; CDF takes at most %d per request. Simplify the expression.", minimum, syntheticReferencesPerRequest)
+	}
 	resolved, warnings, err := d.resolveSyntheticVariables(ctx, auth, q.Variables, usage.names, q.View)
 	if err != nil {
 		return nil, err
@@ -179,8 +187,8 @@ func (u syntheticUsage) expand(ctx context.Context, expr syntheticExpr, resolved
 	}
 	if mode == "aggregate" {
 		for _, name := range u.names {
-			switch agg := resolved[name].Variable.Aggregate; agg {
-			case "", "average", "interpolation", "stepInterpolation":
+			switch agg := resolved[name].Variable.effectiveAggregate(); agg {
+			case "average", "interpolation", "stepInterpolation":
 			default:
 				return nil, fmt.Errorf("Variable %s: synthetic time series don't support the %q aggregate. Use Average, Interpolation or Step Interpolation.", name, agg)
 			}
@@ -266,6 +274,13 @@ func composeSyntheticOutput(expr syntheticExpr, refs map[string][]string, select
 	return out.String()
 }
 
+func (row syntheticVariable) effectiveAggregate() string {
+	if row.Aggregate == nil {
+		return "average"
+	}
+	return *row.Aggregate
+}
+
 func formatSyntheticRef(inst map[string]any, row syntheticVariable, mode, granularity string) string {
 	var b strings.Builder
 	field := func(key, value string) {
@@ -290,11 +305,7 @@ func formatSyntheticRef(inst map[string]any, row syntheticVariable, mode, granul
 	field("space", stringProp(inst["space"]))
 	field("externalId", stringProp(inst["externalId"]))
 	if mode == "aggregate" {
-		agg := row.Aggregate
-		if agg == "" {
-			agg = "average"
-		}
-		field("aggregate", agg)
+		field("aggregate", row.effectiveAggregate())
 		field("granularity", granularity)
 	}
 	if row.TargetUnit != "" {

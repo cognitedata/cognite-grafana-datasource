@@ -108,6 +108,40 @@ func TestSyntheticPlanLimits(t *testing.T) {
 	}
 }
 
+func TestSyntheticPlanRejectsExcessReferencesBeforeLookup(t *testing.T) {
+	d := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected CDF request: %s", r.URL)
+		w.WriteHeader(http.StatusBadRequest)
+	})
+	q := defaultSyntheticQuery()
+	q.Variables[0] = syntheticVariable{Name: "A", Mode: "filter", Filter: `name="Pump"`}
+	for _, last := range []string{"A", "avg(A)"} {
+		q.Expression = strings.Repeat("A+", 100) + last
+		_, err := d.planSyntheticQuery(t.Context(), "", q, "raw", "")
+		if err == nil || !strings.Contains(err.Error(), "at least 101") {
+			t.Fatalf("expected reference limit, got %v", err)
+		}
+	}
+}
+
+func TestSyntheticPlanSavedAggregate(t *testing.T) {
+	d := &Datasource{}
+	for _, field := range []string{"", `"aggregate":null,`, `"aggregate":"none",`, `"aggregate":42,`, `"aggregate":"",`} {
+		q := normalizeCdmSyntheticQuery([]byte(`{"version":2,"expression":"A","variables":[{` + field + `"name":"A","instance":{"space":"s","externalId":"a"}}]}`))
+		p, err := d.planSyntheticQuery(t.Context(), "", q, "aggregate", "1h")
+		if field == `"aggregate":"",` {
+			if err == nil || !strings.Contains(err.Error(), `"" aggregate`) {
+				t.Fatalf("expected empty aggregate error, got %v", err)
+			}
+			if _, err := d.planSyntheticQuery(t.Context(), "", q, "raw", ""); err != nil {
+				t.Fatal(err)
+			}
+		} else if err != nil || !strings.Contains(p.Expressions[0], "aggregate='average'") {
+			t.Fatalf("%s: %v, %v", field, p, err)
+		}
+	}
+}
+
 func TestSyntheticPlanAggregate(t *testing.T) {
 	d := &Datasource{}
 	q := defaultSyntheticQuery()
@@ -118,7 +152,7 @@ func TestSyntheticPlanAggregate(t *testing.T) {
 	if err != nil || p.ReferencesPerItem != 1 || p.Expressions[0] != `ts{space='s', externalId="it's \"ts{\" & <x>", aggregate='average', granularity='3h', targetUnit='bar'}` {
 		t.Fatal(p, err)
 	}
-	q.Variables[0].Aggregate = "count"
+	q.Variables[0].Aggregate = new("count")
 	if _, err := d.planSyntheticQuery(t.Context(), "", q, "aggregate", "1h"); err == nil || !strings.Contains(err.Error(), "count") {
 		t.Fatal(err)
 	}
