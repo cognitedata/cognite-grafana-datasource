@@ -5,6 +5,7 @@ go 1.26.5
 toolchain go1.27.4
 
 require (
+	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/grafana/grafana-plugin-sdk-go v0.299.0
 	github.com/vektah/gqlparser/v2 v2.5.64
 	google.golang.org/protobuf v1.36.12

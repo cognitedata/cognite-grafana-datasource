@@ -1,6 +1,8 @@
+import compilerCases from '../../../testdata/backend-parity/synthetic-filter-compiler.json';
 import filterCases from '../../../testdata/backend-parity/synthetic-filters.json';
 import {
   buildDmsFilter,
+  matchesLocalFilter,
   parseFilter,
   splitRefFilters,
   validateFilter,
@@ -480,5 +482,28 @@ describe('instance-reference variables in filters', () => {
       ])
     );
     expect(filterPropertiesOf(null)).toBeUndefined();
+  });
+});
+
+describe('shared synthetic filter compiler fixtures', () => {
+  const typed = new Map(Object.entries(compilerCases.properties).map(([name, property]) =>
+    [name, { type: property.type, list: 'list' in property && !!property.list }] as const
+  ));
+
+  it.each(compilerCases.cases)('$metadata view, filter "$input"', ({ input, metadata, server, error, matches }) => {
+    const groups = splitRefFilters(STSReference(parseFilter(input)));
+    const properties = metadata === 'unknown' ? undefined : metadata === 'empty' ? new Map() : typed;
+    const compile = () => buildDmsFilter({ space: 's', externalId: 'v', version: '1' }, groups.server, { properties });
+    if (error) {
+      expect(compile).toThrow(error);
+      return;
+    }
+    expect(compile() ?? null).toEqual(server);
+    expect(groups.client.length > 0).toBe(!!matches);
+    if (matches) {
+      expect(compilerCases.instances.map(instance =>
+        groups.client.every(pair => matchesLocalFilter(instance, pair))
+      )).toEqual(matches);
+    }
   });
 });
