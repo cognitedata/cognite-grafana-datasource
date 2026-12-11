@@ -13,6 +13,9 @@ import (
 
 const maxSyntheticFanout = 100
 
+// Bound lookup work before expansion, even when each filter matches just one series.
+const maxSyntheticFilterLookups = 100
+
 type syntheticVariableInstance struct {
 	Space      string `json:"space"`
 	ExternalID string `json:"externalId"`
@@ -194,16 +197,22 @@ func (d *Datasource) resolveSyntheticVariables(
 		}
 		rows[name] = row
 	}
-	var viewProps *orderedViewDef
+	lookups := 0
 	for _, name := range names {
 		row := rows[name]
-		if row.Mode == "filter" && trimJSSpace(row.Filter) != "" {
-			var err error
-			viewProps, err = d.fetchOrderedDMSView(ctx, auth, view)
-			if err != nil {
-				return nil, nil, err
+		if !duplicates[name] && row.Mode == "filter" && trimJSSpace(row.Filter) != "" {
+			lookups++
+			if lookups > maxSyntheticFilterLookups {
+				return nil, nil, fmt.Errorf("Synthetic queries support at most %d filter lookups. Split the expression into smaller queries.", maxSyntheticFilterLookups)
 			}
-			break
+		}
+	}
+	var viewProps *orderedViewDef
+	if lookups > 0 {
+		var err error
+		viewProps, err = d.fetchOrderedDMSView(ctx, auth, view)
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -49,6 +50,36 @@ func TestSyntheticVariableValidation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Fatalf("want %s, got %v", tc.message, err)
 		}
+	}
+}
+
+func TestSyntheticFilterLookupBudget(t *testing.T) {
+	var requests atomic.Int32
+	d := newTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/models/views/byids") {
+			fmt.Fprint(w, `{"items":[{}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"items":[{"space":"s","externalId":"pump"}]}`)
+	})
+	rows := []syntheticVariable{{Name: "Picked", Mode: "instance", Instance: &syntheticVariableInstance{Space: "s", ExternalID: "id"}}}
+	names := []string{"Picked"}
+	for i := 0; i <= maxSyntheticFilterLookups; i++ {
+		name := fmt.Sprintf("V%d", i)
+		rows = append(rows, syntheticVariable{Name: name, Mode: "filter", Filter: fmt.Sprintf(`name="Pump%d"`, i)})
+		names = append(names, name)
+	}
+	_, _, err := d.resolveSyntheticVariables(t.Context(), "Bearer test", rows, names, defaultSyntheticView())
+	if err == nil || !strings.Contains(err.Error(), "at most 100 filter lookups") || requests.Load() != 0 {
+		t.Fatalf("expected rejection before CDF access, got %v and %d requests", err, requests.Load())
+	}
+
+	// Neither the picked instance nor the unused filter consumes a lookup.
+	names = names[:len(names)-1]
+	got, _, err := d.resolveSyntheticVariables(t.Context(), "Bearer test", rows, names, defaultSyntheticView())
+	if err != nil || len(got) != len(names) || requests.Load() != maxSyntheticFilterLookups+1 {
+		t.Fatalf("at limit: %v, %d resolved, %d requests including view", err, len(got), requests.Load())
 	}
 }
 
