@@ -69,6 +69,9 @@ func TestDatapointTransportContentTypes(t *testing.T) {
 		for _, media := range []string{"application/protobuf", "application/json"} {
 			t.Run(path+media, func(t *testing.T) {
 				client, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if got := r.Header.Get("x-cdp-app"); got != "Cognite Grafana Datasource (Go)" {
+						t.Errorf("unexpected CDF application header %q", got)
+					}
 					if r.Header.Get("Accept") != "application/protobuf" || r.Header.Get("Accept-Encoding") != "gzip" {
 						t.Error("missing negotiation")
 					}
