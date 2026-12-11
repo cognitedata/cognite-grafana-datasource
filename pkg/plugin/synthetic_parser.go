@@ -23,11 +23,11 @@ type syntheticExpr []syntheticTerm
 
 func (e syntheticExpr) compose(replace func(syntheticTerm) (string, bool)) string {
 	var out strings.Builder
-	e.writeTo(&out, replace)
+	e.writeTo(&out, replace, false)
 	return out.String()
 }
 
-func (e syntheticExpr) writeTo(out *strings.Builder, replace func(syntheticTerm) (string, bool)) {
+func (e syntheticExpr) writeTo(out *strings.Builder, replace func(syntheticTerm) (string, bool), expandSums bool) {
 	for _, term := range e {
 		if replace != nil {
 			if s, ok := replace(term); ok {
@@ -37,13 +37,19 @@ func (e syntheticExpr) writeTo(out *strings.Builder, replace func(syntheticTerm)
 		}
 		switch {
 		case term.args != nil:
-			out.WriteString(term.call)
+			// CDF has no sum function. Write nested additions into the same
+			// builder instead of allocating a string at each level.
+			call, separator := term.call, ", "
+			if expandSums && call == "sum" {
+				call, separator = "", " + "
+			}
+			out.WriteString(call)
 			out.WriteByte('(')
 			for i, arg := range term.args {
 				if i > 0 {
-					out.WriteString(", ")
+					out.WriteString(separator)
 				}
-				arg.writeTo(out, replace)
+				arg.writeTo(out, replace, expandSums)
 			}
 			for _, arg := range term.mapArgs {
 				out.WriteString(", ")
