@@ -37,6 +37,14 @@
     {"input":"name=~\"PT_[0-9]+\"","metadata":"typed","server":null,"matches":[false,true,false,false,false,false]},
     {"input":"name!~\"x\",unit.externalId!=42,version>2","metadata":"typed","server":{"range":{"property":["s","v/1","version"],"gt":"2"}},"matches":[true,true,true,true,true,true]},
     {"input":"type=\"a\", version>2","metadata":"unknown","server":{"and":[{"equals":{"property":["s","v/1","type"],"value":"a"}},{"range":{"property":["node","version"],"gt":2}}]}},
-    {"input":"type=\"a\", version>2","metadata":"empty","server":{"and":[{"equals":{"property":["node","type"],"value":"a"}},{"range":{"property":["node","version"],"gt":2}}]}}
+    {"input":"type=\"a\", version>2","metadata":"empty","server":{"and":[{"equals":{"property":["node","type"],"value":"a"}},{"range":{"property":["node","version"],"gt":2}}]}},
+    {"input":"tags.length=~\"2\"","metadata":"typed","server":null,"matches":[false,true,false,false,false,false]},
+    {"input":"name.0!=\"P\"","metadata":"typed","server":null,"matches":[true,false,false,true,false,true]},
+    {"input":"code.length=~\"2\"","metadata":"typed","server":null,"matches":[false,false,false,true,false,false]},
+    {"input":"code.1=~\".\"","metadata":"typed","server":null,"matches":[false,true,false,true,true,false]},
+    {"input":"tags.0.length=~\"1\"","metadata":"typed","server":null,"matches":[false,true,false,false,false,false]},
+    {"input":"missing=~\"[\"","metadata":"typed","server":null,"matches":[false,false,false,false,false,false]},
+    {"input":"missing!~\"[\"","metadata":"typed","server":null,"matches":[true,true,true,true,true,true]},
+    {"input":"name=~\"absent\",code=~\"[\"","metadata":"typed","server":null,"matches":[false,false,false,false,false,false]}
   ]
 }

@@ -97,7 +97,6 @@ func TestSyntheticFilterValidation(t *testing.T) {
 		{`targetUnit="x",aggregate="average"`, "a filter can't set targetUnit, aggregate"},
 		{`a.b!={space="s"}`, "nested value"},
 		{`a.b!=[["x","y"]]`, "nested value"},
-		{`name=~"["`, "invalid regular expression"},
 		{`x=`, "Unexpected end"},
 		{`name=$missing`, "dashboard variable $missing is not defined"},
 	} {
@@ -125,5 +124,28 @@ func TestSyntheticLocalLimits(t *testing.T) {
 		if _, err := plan.matches(t.Context(), map[string]any{"name": s}); err == nil {
 			t.Error("expected match limit error")
 		}
+	}
+}
+
+func TestSyntheticRegexShortCircuit(t *testing.T) {
+	plan, err := planSyntheticFilter("A", `kind=~"pump",name=~"["`, View{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, instance := range []map[string]any{{"kind": "other", "name": "x"}, {"kind": "pump", "name": nil}} {
+		if matched, err := plan.matches(t.Context(), instance); matched || err != nil {
+			t.Fatalf("unexpected result %v, %v", matched, err)
+		}
+	}
+	if _, err := plan.matches(t.Context(), map[string]any{"kind": "pump", "name": "x"}); err == nil || !strings.Contains(err.Error(), "invalid regular expression") {
+		t.Fatalf("expected regex error, got %v", err)
+	}
+}
+
+func TestSyntheticArrayBudget(t *testing.T) {
+	out := jsTextBuffer{remaining: 5}
+	writeSyntheticLocalText(&out, []any{"a", []any{nil, "bc"}, "d"})
+	if !out.exceeded || out.String() != "a,,bc" {
+		t.Fatalf("unexpected buffer %q, exceeded=%v", out.String(), out.exceeded)
 	}
 }

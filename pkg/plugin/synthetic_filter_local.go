@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -16,7 +18,7 @@ import (
 type syntheticLocalPredicate struct {
 	path    string
 	exclude map[string]bool
-	pattern *regexp2.Regexp
+	pattern func() (*regexp2.Regexp, error)
 	negate  bool
 }
 
@@ -40,7 +42,7 @@ func undefinedSyntheticVariable(input string) string {
 	return ""
 }
 
-// Compile once per variable, before fetching any candidate instances.
+// Compile each regex once, on its first evaluation against a present value.
 func planSyntheticFilter(name, input string, view View, def *orderedViewDef) (*syntheticFilterPlan, error) {
 	if err := validateSyntheticExpressionSize(input); err != nil {
 		return nil, err
@@ -78,12 +80,14 @@ func planSyntheticFilter(name, input string, view View, def *orderedViewDef) (*s
 			}
 		} else {
 			pattern := pair.Value.(string)
-			re, err := regexp2.Compile("^(?:"+syntheticRegexPattern(pattern)+")$", regexp2.ECMAScript)
-			if err != nil {
-				return nil, fmt.Errorf("Variable %s: invalid regular expression for %q: %w", name, pair.Path, err)
-			}
-			re.MatchTimeout = 100 * time.Millisecond
-			predicate.pattern = re
+			predicate.pattern = sync.OnceValues(func() (*regexp2.Regexp, error) {
+				re, err := regexp2.Compile("^(?:"+syntheticRegexPattern(pattern)+")$", regexp2.ECMAScript)
+				if err != nil {
+					return nil, fmt.Errorf("Variable %s: invalid regular expression for %q: %w", name, pair.Path, err)
+				}
+				re.MatchTimeout = 100 * time.Millisecond
+				return re, nil
+			})
 			predicate.negate = pair.Filter == "!~"
 		}
 		plan.Local = append(plan.Local, predicate)
@@ -118,19 +122,104 @@ func syntheticLocalText(value any) string {
 		return modelNumberText(v)
 	case float64:
 		return syntheticNumberText(v)
-	case []any:
-		parts := make([]string, len(v))
-		for i, item := range v {
-			if item != nil {
-				parts[i] = syntheticLocalText(item)
-			}
-		}
-		return strings.Join(parts, ",")
+	case string:
+		return v
 	case *orderedObj, map[string]any, instanceProperties:
 		return "[object Object]"
 	default:
 		return fmt.Sprint(value)
 	}
+}
+
+// Array.toString joins recursively, leaving null elements empty. Charge
+// separators and elements against one budget throughout the traversal.
+func writeSyntheticLocalText(out *jsTextBuffer, value any) {
+	items, ok := value.([]any)
+	if !ok {
+		out.append(syntheticLocalText(value))
+		return
+	}
+	for i, item := range items {
+		if i > 0 {
+			out.append(",")
+		}
+		if out.exceeded {
+			return
+		}
+		if item != nil {
+			writeSyntheticLocalText(out, item)
+		}
+		if out.exceeded {
+			return
+		}
+	}
+}
+
+// JavaScript string indexing returns a single UTF-16 unit, which may be
+// an isolated surrogate. Keep the unit intact for regex matching.
+type syntheticStringUnit uint16
+
+func syntheticStringProperty(s, key string) any {
+	index, err := strconv.Atoi(key)
+	if key != "length" && (err != nil || index < 0 || strconv.Itoa(index) != key) {
+		return nil
+	}
+	length := 0
+	for _, r := range s {
+		if r > 0xffff {
+			if key != "length" && (index == length || index == length+1) {
+				hi, lo := utf16.EncodeRune(r)
+				if index == length {
+					return syntheticStringUnit(hi)
+				}
+				return syntheticStringUnit(lo)
+			}
+			length += 2
+		} else {
+			if key != "length" && index == length {
+				return string(r)
+			}
+			length++
+		}
+	}
+	if key == "length" {
+		return length
+	}
+	return nil
+}
+
+func syntheticLocalValue(instance map[string]any, path string) any {
+	// Like lodash.get, prefer an exact property over traversing a dotted path.
+	if value, ok := instance[path]; ok {
+		return value
+	}
+	var value any = instance
+	for _, key := range strings.Split(path, ".") {
+		switch v := value.(type) {
+		case string:
+			value = syntheticStringProperty(v, key)
+			continue
+		case syntheticStringUnit:
+			switch key {
+			case "length":
+				value = 1
+			case "0":
+			default:
+				return nil
+			}
+			continue
+		case []any:
+			if key == "length" {
+				value = len(v)
+				continue
+			}
+		}
+		value, _ = resolveTimeSeriesLabelPath(value, key)
+		if value == nil {
+			return nil
+		}
+	}
+	return value
 }
 
 func (plan *syntheticFilterPlan) matches(ctx context.Context, instance map[string]any) (bool, error) {
@@ -139,32 +228,46 @@ func (plan *syntheticFilterPlan) matches(ctx context.Context, instance map[strin
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		// Like lodash.get, prefer an exact property over traversing a dotted path.
-		value, found := instance[predicate.path]
-		if !found {
-			value, _ = resolveTimeSeriesLabelPath(instance, predicate.path)
-		}
-		var text string
-		if value != nil {
-			text = syntheticLocalText(value)
-			remaining -= len(text)
-			if remaining < 0 || len(text) > maxQueryPayloadBytes {
-				return false, errors.New("Synthetic filter input exceeds the size limit")
-			}
-		}
-		if predicate.exclude != nil {
-			if value != nil && predicate.exclude[text] {
+		value := syntheticLocalValue(instance, predicate.path)
+		if value == nil {
+			if predicate.exclude == nil && !predicate.negate {
 				return false, nil
 			}
 			continue
 		}
-		matched := false
-		if value != nil {
-			var err error
-			matched, err = predicate.pattern.MatchRunes(syntheticCodeUnits(text))
-			if err != nil {
-				return false, fmt.Errorf("Regular expression for %q exceeded its matching limits", predicate.path)
+		unit, isolated := value.(syntheticStringUnit)
+		var text string
+		if isolated {
+			// No valid UTF-8 exclusion string equals a lone surrogate.
+			if predicate.exclude != nil {
+				continue
 			}
+		} else {
+			out := jsTextBuffer{remaining: min(remaining, maxQueryPayloadBytes)}
+			writeSyntheticLocalText(&out, value)
+			if out.exceeded {
+				return false, errors.New("Synthetic filter input exceeds the size limit")
+			}
+			text = out.String()
+			remaining -= len(text)
+		}
+		if predicate.exclude != nil {
+			if predicate.exclude[text] {
+				return false, nil
+			}
+			continue
+		}
+		re, err := predicate.pattern()
+		if err != nil {
+			return false, err
+		}
+		units := syntheticCodeUnits(text)
+		if isolated {
+			units = []rune{rune(unit)}
+		}
+		matched, err := re.MatchRunes(units)
+		if err != nil {
+			return false, fmt.Errorf("Regular expression for %q exceeded its matching limits", predicate.path)
 		}
 		if matched == predicate.negate {
 			return false, nil
